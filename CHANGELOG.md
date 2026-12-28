@@ -4,6 +4,11 @@ Every change to בית (Bayit, formerly SalaryApp), newest first, grouped by wha
 Each line links to its pull request. Builds are numbered by hand since PR 81,
 so a change reaches the phone in the first build made after it merged.
 
+## December 28, 2026
+
+### Android
+- Android: בית closed right away with a "keeps stopping" message instead of opening. Release builds now shrink and rename the app's code (a newer Expo default), and that removed a part the background task system needs as the app starts. Android builds no longer shrink the code, so בית opens again. It also keeps the real class names that the phone bridge for apps you built looks up by name. Needs the new build ([#166](https://github.com/rdiol12/SalaryApp/pull/166))
+
 ## December 25, 2026
 
 ### Widgets
