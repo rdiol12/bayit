@@ -132,6 +132,36 @@ export function buildShiftActivity(snapshot, jobName = "") {
 }
 
 /**
+ * Android: the running shift as an ongoing notification (the payload of
+ * the native setAppActivity), from buildShiftActivity's result, or null.
+ * It shows on the lock screen, and as a status bar chip on Android 16:
+ * a live timer of the running shift and a "סיים משמרת" button that goes
+ * through the same link as the widget's end button.
+ */
+export function androidShiftNotification(activity, now = new Date()) {
+  if (!activity?.timerStart) return null;
+  const pad = (n) => String(n).padStart(2, "0");
+  const target = activity.targetAt ? new Date(activity.targetAt) : null;
+  const hasTarget = target && !isNaN(target.getTime()) && target.getTime() > now.getTime();
+  return {
+    appId: "salary",
+    name: t("שכר"),
+    emoji: "",
+    color: "#3E8ED0",
+    iconColor: "#3E8ED0",
+    link: "salarypro://app?id=salary",
+    title: activity.jobName ? `${t("משמרת פעילה")} · ${activity.jobName}` : t("משמרת פעילה"),
+    subtitle: hasTarget ? t("יעד השעות ב-{0}", `${pad(target.getHours())}:${pad(target.getMinutes())}`) : null,
+    value: null,
+    progress: null,
+    timerStart: activity.timerStart,
+    timerEnd: null,
+    buttonLabel: t("סיים משמרת"),
+    buttonLink: "salarypro://shift?action=shift-end",
+  };
+}
+
+/**
  * @param fullConfig the stored config with all jobs
  * @param shiftsByJob { [jobId]: { [date]: shift } }
  * @param clockStart Date the running shift started, or null

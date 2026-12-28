@@ -6,12 +6,14 @@ import { darkTheme as T, themedStyles } from "../../../../shared/theme.js";
 import { t } from "../../../../shared/i18n";
 
 /**
- * Person-level setting, iPhone only: show the running shift's timer on the
- * lock screen and in the Dynamic Island (a Live Activity). iOS shows both
- * or neither, so it is one switch. On by default.
+ * Person-level setting: show the running shift's timer on the lock screen.
+ * iPhone: a Live Activity, also in the Dynamic Island (iOS shows both or
+ * neither, so it is one switch). Android: an ongoing notification. On by
+ * default.
  */
 export default function SettingsLiveActivity({ config, onChange }) {
-  if (Platform.OS !== "ios") return null;
+  if (Platform.OS !== "ios" && Platform.OS !== "android") return null;
+  const android = Platform.OS === "android";
   const enabled = config.liveActivity !== false;
 
   return (
@@ -21,7 +23,9 @@ export default function SettingsLiveActivity({ config, onChange }) {
         <Text style={styles.title}>{t("טיימר במסך הנעילה")}</Text>
       </View>
       <Text style={styles.helper}>
-        {t("כשמשמרת פועלת, הטיימר מופיע במסך הנעילה וב-Dynamic Island, עם כפתור לסיום המשמרת.")}
+        {android
+          ? t("כשמשמרת פועלת, הטיימר מופיע במסך הנעילה ובהתראות, עם כפתור לסיום המשמרת.")
+          : t("כשמשמרת פועלת, הטיימר מופיע במסך הנעילה וב-Dynamic Island, עם כפתור לסיום המשמרת.")}
       </Text>
       <View style={styles.card}>
         <View style={styles.row}>
@@ -31,7 +35,7 @@ export default function SettingsLiveActivity({ config, onChange }) {
             trackColor={{ false: T.border, true: T.green }}
             thumbColor="#fff"
           />
-          <Text style={styles.label}>{t("הצג במסך הנעילה וב-Dynamic Island")}</Text>
+          <Text style={styles.label}>{android ? t("הצג במסך הנעילה") : t("הצג במסך הנעילה וב-Dynamic Island")}</Text>
         </View>
       </View>
     </View>

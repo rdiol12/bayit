@@ -155,7 +155,7 @@ export default function SandboxSettingsSheet({
     displayDate,
     notifyStatus,
     lastBackupAt,
-    liveActivity: Platform.OS === "ios",
+    liveActivity: Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : false,
   });
 
   return (
