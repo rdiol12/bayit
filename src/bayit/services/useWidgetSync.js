@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { AppState } from "react-native";
-import { buildWidgetSnapshot, buildShiftActivity, salaryWidgetEntry } from "../../apps/salary/utils/widgetData.js";
+import { AppState, Platform } from "react-native";
+import { buildWidgetSnapshot, buildShiftActivity, androidShiftNotification, salaryWidgetEntry } from "../../apps/salary/utils/widgetData.js";
 import { setBuiltInWidget } from "../../shared/appWidgetEntries.js";
 import { t } from "../../shared/i18n";
 import { isWidgetSupported, setWidgetSnapshot, setShiftActivity } from "../../shared/widgetBridge.js";
@@ -12,8 +12,9 @@ const DEBOUNCE_MS = 400;
  * Keeps the home screen widget up to date: rewrites its snapshot when
  * shifts, settings or the shift clock change, and when the app comes back
  * to the foreground (a new day or salary month may have started).
- * On iOS it also shows a clocked-in shift as a Live Activity on the lock
- * screen and in the Dynamic Island, and ends it on clock-out.
+ * It also shows a clocked-in shift on the lock screen, and ends it on
+ * clock-out: a Live Activity on iOS (also in the Dynamic Island), an ongoing
+ * notification on Android (also a status bar chip on Android 16).
  */
 export default function useWidgetSync({ ready, fullConfig, shiftsByJob, clockStart, clockJobId, clockMode = null, getCard }) {
   const latest = useRef({});
@@ -36,7 +37,9 @@ export default function useWidgetSync({ ready, fullConfig, shiftsByJob, clockSta
       const jobs = getJobs(c);
       const job = jobs.length > 1 ? jobs.find((j) => j.id === jobId) : null;
       // Settings > התראות can turn the lock screen / Dynamic Island timer off.
-      setShiftActivity(c?.liveActivity === false ? null : buildShiftActivity(snapshot, job?.name || ""));
+      const activity = c?.liveActivity === false ? null : buildShiftActivity(snapshot, job?.name || "");
+      // Android shows it as an ongoing notification (lock screen, status bar chip).
+      setShiftActivity(Platform.OS === "android" ? androidShiftNotification(activity) : activity);
     } catch (e) {
       console.warn("widget: could not build snapshot", e);
     }

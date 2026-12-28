@@ -82,7 +82,7 @@ describe("settings draft", () => {
     expect(d.editingJobId).toBe(jobs[0].id);
   });
 
-  test("the lock screen timer switch: iPhone only, on by default, kept for the person", () => {
+  test("the lock screen timer switch: only where the phone has one, on by default, kept for the person", () => {
     const draft = newSettingsDraft(FULL);
     expect(part(settingsScreenData({ visible: true, draft, displayDate: DATE }), "liveActivity")).toBeUndefined();
     const on = part(settingsScreenData({ visible: true, draft, displayDate: DATE, liveActivity: true }), "liveActivity");
@@ -90,6 +90,14 @@ describe("settings draft", () => {
     const d = apply(draft, { ...on.rows[0].op, value: false });
     expect(d.full.liveActivity).toBe(false);
     expect(part(settingsScreenData({ visible: true, draft: d, displayDate: DATE, liveActivity: true }), "liveActivity").rows[0].value).toBe(false);
+  });
+
+  test("the lock screen timer switch on Android: same setting, no Dynamic Island", () => {
+    const draft = newSettingsDraft(FULL);
+    const on = part(settingsScreenData({ visible: true, draft, displayDate: DATE, liveActivity: "android" }), "liveActivity");
+    expect(on.rows[0].key).toBe("liveActivity");
+    expect(on.rows[0].label).not.toContain("Dynamic Island");
+    expect(on.helper).not.toContain("Dynamic Island");
   });
 
   test("a side menu shortcut shows only its part", () => {
