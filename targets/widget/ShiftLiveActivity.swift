@@ -116,25 +116,27 @@ struct ShiftLiveActivity: Widget {
 enum ShiftIsland {
   static func real(_ context: ActivityViewContext<ShiftActivityAttributes>) -> DynamicIsland {
     return DynamicIsland {
+        // Icon on the left, "במשמרת" on the right, and the job and timer
+        // in the middle, under the camera.
         DynamicIslandExpandedRegion(.leading) {
-          HStack(spacing: 8) {
-            AppBadge(size: 30, tone: .dark, island: true)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(ShiftText.job(context.attributes))
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundColor(ShiftTone.dark.text)
-                .lineLimit(1)
-              LiveLabel(tone: .dark)
-            }
-          }
-          .padding(.leading, 4)
+          AppBadge(size: 30, tone: .dark, island: true)
+            .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          ShiftTimer(state: context.state)
-            .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-            .foregroundColor(ShiftTone.dark.green)
-            .frame(maxWidth: 130, alignment: .trailing)
+          LiveLabel(tone: .dark)
             .padding(.trailing, 4)
+        }
+        DynamicIslandExpandedRegion(.center) {
+          VStack(spacing: 0) {
+            Text(ShiftText.job(context.attributes))
+              .font(.system(size: 13, weight: .bold, design: .rounded))
+              .foregroundColor(ShiftTone.dark.secondary)
+              .lineLimit(1)
+            ShiftTimer(state: context.state, alignment: .center)
+              .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
+              .foregroundColor(ShiftTone.dark.green)
+              .frame(maxWidth: .infinity, alignment: .center)
+          }
         }
         DynamicIslandExpandedRegion(.bottom) {
           ShiftDetails(state: context.state, tone: .dark)
@@ -198,10 +200,11 @@ struct LiveLabel: View {
 /// Today's hours, counting up (h:mm:ss).
 struct ShiftTimer: View {
   let state: ShiftActivityAttributes.ContentState
+  var alignment: TextAlignment = .trailing
 
   var body: some View {
     Text(timerInterval: state.timerStart...Date.distantFuture, countsDown: false)
-      .multilineTextAlignment(.trailing)
+      .multilineTextAlignment(alignment)
       .environment(\.layoutDirection, .leftToRight)
   }
 }
