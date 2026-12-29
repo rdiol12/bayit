@@ -1,17 +1,22 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   StyleSheet,
   TouchableOpacity,
   Animated,
   Alert,
+  Modal,
+  Platform,
+  Pressable,
 } from "react-native";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import Text from "../../../shared/i18n/Text";
 import Ionicons from "../../../shared/i18n/Ionicons";
 import * as Haptics from "expo-haptics";
 import { darkTheme as T, themedStyles } from "../../../shared/theme.js";
 import { timeLabel } from "../utils/workAlert.js";
 import { formatClock, formatHoursMinutes } from "../utils/dailyTarget.js";
+import { resolveClockStart } from "../utils/clockStart.js";
 import { t } from "../../../shared/i18n";
 
 /**
@@ -28,6 +33,7 @@ export default function ShiftClockBar({ clock, onShiftEnd, onStart, config, aler
     formatElapsed,
     clockIn,
     clockOut,
+    setStart,
     cancel,
   } = clock;
   const { settings, approved, toggleApproved, reachTime, plannedEnd, target, reachedAt } = alerts;
@@ -82,6 +88,31 @@ export default function ShiftClockBar({ clock, onShiftEnd, onStart, config, aler
     }
   };
 
+  // Long press on the running timer: pick a new start time. The clock
+  // stores it, and the widget, Live Activity, alerts and daily target all
+  // follow the clock's start, so they update too.
+  const [editStart, setEditStart] = useState(null); // Date shown in the picker, or null
+
+  const openStartEditor = () => {
+    if (!clockedIn || !startTime || typeof setStart !== "function") return;
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    } catch {}
+    setEditStart(new Date(startTime));
+  };
+
+  const applyStart = async (picked) => {
+    setEditStart(null);
+    const at = resolveClockStart(picked, new Date());
+    if (!at || at.getTime() === startTime?.getTime()) return;
+    const ok = await setStart(at);
+    if (ok) {
+      try {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch {}
+    }
+  };
+
   const handleCancel = () => {
     Alert.alert(t("ביטול משמרת"), t("לבטל את המשמרת הנוכחית?"), [
       { text: t("לא"), style: "cancel" },
@@ -98,6 +129,62 @@ export default function ShiftClockBar({ clock, onShiftEnd, onStart, config, aler
         startTime.getMinutes(),
       ).padStart(2, "0")}`
     : "";
+  const startedYesterday =
+    !!startTime && startTime.toDateString() !== new Date().toDateString();
+
+  // Android shows its own clock dialog; iPhone gets a small sheet.
+  const startEditor = !editStart ? null : Platform.OS === "android" ? (
+    <DateTimePicker
+      value={editStart}
+      mode="time"
+      is24Hour={true}
+      display="clock"
+      onChange={(e, d) => {
+        if (e?.type === "set" && d) applyStart(d);
+        else setEditStart(null);
+      }}
+    />
+  ) : (
+    <Modal transparent animationType="fade" visible onRequestClose={() => setEditStart(null)}>
+      <Pressable style={styles.sheetBackdrop} onPress={() => setEditStart(null)}>
+        <Pressable style={styles.sheet} onPress={() => {}}>
+          <Text style={styles.sheetTitle}>{t("שעת התחלת המשמרת")}</Text>
+          <Text style={styles.sheetHint}>
+            {t("הטיימר, הווידג'ט והתראות יתעדכנו לפי השעה שתבחר")}
+          </Text>
+          <DateTimePicker
+            value={editStart}
+            mode="time"
+            is24Hour={true}
+            display="spinner"
+            textColor={T.text}
+            onChange={(e, d) => {
+              if (d) {
+                Haptics.selectionAsync();
+                setEditStart(d);
+              }
+            }}
+          />
+          <View style={styles.sheetButtons}>
+            <TouchableOpacity
+              style={[styles.sheetBtn, styles.sheetBtnCancel]}
+              onPress={() => setEditStart(null)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.sheetBtnCancelText}>{t("ביטול")}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.sheetBtn, styles.sheetBtnSave]}
+              onPress={() => applyStart(editStart)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.sheetBtnSaveText}>{t("שמור")}</Text>
+            </TouchableOpacity>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
 
   const passed = !!reachTime && Date.now() >= reachTime.getTime();
   const alertRow = reachTime ? (
@@ -158,14 +245,22 @@ export default function ShiftClockBar({ clock, onShiftEnd, onStart, config, aler
       <Animated.View
         style={[styles.activeBar, { transform: [{ scale: pulse }] }]}
       >
-        {/* Live timer display */}
-        <View style={styles.timerSection}>
+        {/* Live timer display. Long press: change the start time. */}
+        <TouchableOpacity
+          style={styles.timerSection}
+          onLongPress={openStartEditor}
+          delayLongPress={450}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityHint={t("לחיצה ארוכה לשינוי שעת ההתחלה")}
+        >
           <Text style={styles.elapsed}>{formatElapsed()}</Text>
           <Text style={styles.since}>
             {t("מ-")}{startLabel}
+            {startedYesterday ? ` ${t("(אתמול)")}` : ""}
             {targetLabel ? ` · ${targetLabel}` : ""}
           </Text>
-        </View>
+        </TouchableOpacity>
 
         {/* Stop button */}
         <TouchableOpacity
@@ -187,6 +282,7 @@ export default function ShiftClockBar({ clock, onShiftEnd, onStart, config, aler
         </TouchableOpacity>
       </Animated.View>
       {alertRow}
+      {startEditor}
     </View>
   );
 }
@@ -295,6 +391,58 @@ const styles = themedStyles(() => StyleSheet.create({
   approveChipOn: {
     backgroundColor: T.green,
     borderColor: T.green,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0,0,0,0.35)",
+  },
+  sheet: {
+    backgroundColor: T.cardBg,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 18,
+    paddingHorizontal: 20,
+    paddingBottom: 34,
+  },
+  sheetTitle: {
+    color: T.text,
+    fontSize: 17,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  sheetHint: {
+    color: T.textSecondary,
+    fontSize: 12,
+    textAlign: "center",
+    marginTop: 4,
+  },
+  sheetButtons: {
+    flexDirection: "row-reverse",
+    gap: 10,
+    marginTop: 8,
+  },
+  sheetBtn: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
+  sheetBtnSave: {
+    backgroundColor: T.accent,
+  },
+  sheetBtnCancel: {
+    backgroundColor: T.inputBg,
+  },
+  sheetBtnSaveText: {
+    color: "#fff",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  sheetBtnCancelText: {
+    color: T.text,
+    fontSize: 15,
+    fontWeight: "700",
   },
   approveText: {
     color: T.textSecondary,

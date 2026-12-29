@@ -65,6 +65,19 @@ export default function useShiftClock() {
     setElapsed(0);
   }, []);
 
+  // Moves the running shift's start (long press on the timer). Everything
+  // that shows or uses the start (timer, widget, Live Activity, alerts,
+  // daily target, quick actions) follows `startTime`, so it all updates.
+  const setStart = useCallback(async (at) => {
+    if (!clockedIn || !(at instanceof Date) || isNaN(at.getTime())) return false;
+    if (at.getTime() > Date.now()) return false;
+    const data = { startTime: at.toISOString(), jobId: jobId || null, mode: mode || null };
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    setStartTime(at);
+    setElapsed(Math.floor((Date.now() - at.getTime()) / 1000));
+    return true;
+  }, [clockedIn, jobId, mode]);
+
   // `at`: when the shift ended (the Live Activity's stop button can be
   // tapped while the app is closed). Defaults to now.
   const clockOut = useCallback(async (at = null) => {
@@ -133,6 +146,7 @@ export default function useShiftClock() {
     formatElapsed,
     clockIn,
     clockOut,
+    setStart,
     cancel,
   };
 }
