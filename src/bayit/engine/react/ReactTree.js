@@ -25,6 +25,8 @@ import Text from "../../../shared/i18n/Text";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import AppMap from "./MapPart.js";
+import AppVideo from "./VideoPart.js";
+import AppWebPage from "./WebPart.js";
 import Svg, { Path, Circle, Rect, Line, Polyline, Polygon, G, Text as SvgTextBase, Ellipse } from "react-native-svg";
 import Animated, { FadeIn, FadeInUp, FadeInDown, SlideInRight, SlideInLeft, ZoomIn, FadeOut, LinearTransition } from "react-native-reanimated";
 import { isRTL, t } from "../../../shared/i18n";
@@ -97,6 +99,10 @@ const EVENT_ARGS = {
   onMove: (p) => [toPlain(p) ?? null],
   onDrop: (p) => [toPlain(p) ?? null],
   onValueChange: (v) => [v],
+  onProgress: (p) => [toPlain(p) ?? null],
+  onWideChange: (v) => [!!v],
+  onMessage: (text) => [String(text)],
+  onError: (e) => [toPlain(e?.nativeEvent ?? e) ?? null],
   onSubmitEditing: (e) => [{ text: e?.nativeEvent?.text ?? "" }],
   onEndEditing: (e) => [{ text: e?.nativeEvent?.text ?? "" }],
 };
@@ -344,6 +350,10 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
         />
       );
     }
+    case "Video":
+      return <AppVideo {...props} {...events} allowNet={allowNet} />;
+    case "WebPage":
+      return <AppWebPage {...props} {...events} allowNet={allowNet} />;
     case "SwipeRow":
       return (
         <AppSwipeRow {...props} onAction={events.onAction}>

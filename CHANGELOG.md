@@ -4,6 +4,12 @@ Every change to בית (Bayit, formerly SalaryApp), newest first, grouped by wha
 Each line links to its pull request. Builds are numbered by hand since PR 81,
 so a change reaches the phone in the first build made after it merged.
 
+## December 30, 2026
+
+### Apps inside בית
+- New example app, "קורסים": the courses on your own Jellyfin server, with covers, subjects, lessons, a player that remembers where you stopped, and each course's assignments and files (HTML, PDF). On a server that approves devices, new ones show there with "אישור" and "חסימה", and a notification can tell you one is waiting (בית looks in the background when the phone lets it, so it can be late). You sign in inside the app; the server's address and the sign-in aren't in the code. Needs the new build
+- For every app you build: `<Video>` (the phone's own player), `<WebPage>` (a page or a PDF inside the app), `api.secrets` (a sign-in kept in the phone's secure storage) and `api.notifications.watch` that notifies about new items of a list and can sign in. `<Video>` needs the new build
+
 ## December 28, 2026
 
 ### Android

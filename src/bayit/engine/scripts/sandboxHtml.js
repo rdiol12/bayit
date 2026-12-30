@@ -698,6 +698,8 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           enabled: function () { return request("remind", { op: "status" }); },
           // "Push" with no server: בית looks at an address now and then (also when closed)
           // and notifies when it changes: watch({ id, url, field, every, title, body: "{{value}}" }).
+          // For what is new in a list: field gives the list, and newItems: { id: "key", where: { state: "open" } };
+          // {{name}} in the text is a field of the new item. headers may hold {{secret:name}} (api.secrets).
           watch: function (o) { return request("watch", { op: "add", watch: o }); },
           unwatch: function (id) { return request("watch", { op: "remove", id: id === undefined ? null : id }); },
           watches: function () { return request("watch", { op: "list" }); },
@@ -719,6 +721,13 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           delete: function (name) { return request("files", { op: "delete", name: name }); },
           share: function (name) { return request("files", { op: "share", name: name }); },
           pick: function (o) { o = o || {}; return request("files", { op: "pick", types: o.types || null, as: o.as || "text" }); },
+        },
+        // What must not be in the store (a sign-in from a server): in the phone's
+        // secure storage, not in backups and not in a shared app. Short texts.
+        secrets: {
+          get: function (name) { return request("secrets", { op: "get", name: String(name) }); },
+          set: function (name, value) { return request("secrets", { op: "set", name: String(name), value: String(value) }); },
+          remove: function (name) { return request("secrets", { op: "remove", name: String(name) }); },
         },
         // Other apps: the list, opening one with values, and messages between apps.
         apps: {

@@ -319,7 +319,7 @@ const JSX = String.raw`
   // the app decides what each one draws.
   var COMPONENTS = ["View", "Text", "Image", "ScrollView", "TextInput", "Switch", "Pressable",
     "TouchableOpacity", "Button", "ActivityIndicator", "SafeAreaView", "KeyboardAvoidingView",
-    "Modal", "Icon", "LinearGradient", "AnimatedView", "NativeObjectView", "BottomSheet", "SheetHeader", "DatePicker", "SwipeRow", "DrawPad", "TouchArea", "Follow", "SwipeArea", "StackHost", "StackScreen", "Map",
+    "Modal", "Icon", "LinearGradient", "AnimatedView", "NativeObjectView", "BottomSheet", "SheetHeader", "DatePicker", "SwipeRow", "DrawPad", "TouchArea", "Follow", "SwipeArea", "StackHost", "StackScreen", "Map", "Video", "WebPage",
     "Svg", "Path", "Circle", "Rect", "Line", "Polyline", "Polygon", "G", "SvgText", "Ellipse"];
   // Web tags work too: they become the native component closest to them.
   var WEB = {
@@ -483,6 +483,11 @@ const JSX = String.raw`
   // <SwipeArea onSwipe={(dir) => ...}>: a sideways swipe, "left" or "right", heard when the finger lifts.
   function SwipeArea(p) { return h("SwipeArea", p); }
   function Follow(p) { return h("Follow", p); }
+  // The phone's own video player, and a page or a PDF from the internet (https, with the app's internet permission):
+  // <Video source={{ uri, headers }} startAt={90} paused rate={1.5} wide onProgress={({ position, duration, playing }) => ...} onEnd onError onWideChange />,
+  // <WebPage uri="https://..." boxed onMessage={(text) => ...} onLoad onError />.
+  function Video(p) { return h("Video", p); }
+  function WebPage(p) { return h("WebPage", p); }
   // A map (OpenStreetMap, no key; needs the app's internet permission, asked once):
   // <Map region={{ latitude, longitude, zoom }} markers={[{ latitude, longitude, title, color }]}
   //   onPress={(e) => e.nativeEvent.coordinate} onMarkerPress={(i) => ...} />.
@@ -921,7 +926,7 @@ const JSX = String.raw`
       var builtins = {
         react: React,
         "react-native": nativeModule(start, api),
-        salaryapp: Object.assign({ api: api, objc: api.objc, java: api.java, swift: api.swift, kotlin: api.kotlin, BottomSheet: BottomSheet, SheetHeader: SheetHeader, DatePicker: DatePicker, SwipeRow: SwipeRow, DrawPad: DrawPad, TouchArea: TouchArea, Follow: Follow, SwipeArea: SwipeArea, NativeView: NativeView, useData: useData, useStore: useStore, db: appDb, useQuery: useQuery, Icon: Icon, Stack: makeStack(start), useNav: useNav, AnimatedView: AnimatedView }, makeCharts(start), (function () { var m = makeMap(api); return { Map: m.Map, Marker: m.Marker }; })()),
+        salaryapp: Object.assign({ api: api, objc: api.objc, java: api.java, swift: api.swift, kotlin: api.kotlin, BottomSheet: BottomSheet, SheetHeader: SheetHeader, DatePicker: DatePicker, SwipeRow: SwipeRow, DrawPad: DrawPad, TouchArea: TouchArea, Follow: Follow, SwipeArea: SwipeArea, NativeView: NativeView, Video: Video, WebPage: WebPage, useData: useData, useStore: useStore, db: appDb, useQuery: useQuery, Icon: Icon, Stack: makeStack(start), useNav: useNav, AnimatedView: AnimatedView }, makeCharts(start), (function () { var m = makeMap(api); return { Map: m.Map, Marker: m.Marker }; })()),
         "react-native-svg": SVG,
         "react-native-maps": (function () { var m = makeMap(api); return { __esModule: true, default: m.MapView, Marker: m.Marker, PROVIDER_DEFAULT: null }; })(),
         "expo-linear-gradient": { LinearGradient: "LinearGradient" },

@@ -374,4 +374,7 @@ function widget(args, ctx) {
   throw new Error(t("פעולה לא מוכרת: {0}", op));
 }
 
-export const EXTRA_KINDS = { remind, sound, scanCode, files, apps, salary, widget };
+// ---- what the app keeps encrypted (engine/appSecrets.js) ----
+const secrets = (args, ctx) => require("./appSecrets.js").secretsRequest(args, ctx);
+
+export const EXTRA_KINDS = { remind, sound, scanCode, files, apps, salary, widget, secrets };

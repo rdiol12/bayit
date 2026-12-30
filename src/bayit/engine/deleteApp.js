@@ -36,6 +36,7 @@ export async function deleteAppFiles(app) {
   await forgetAppChannel(id);
   // Its watched addresses ("push" with no server), and the app's Live Activity.
   await step("watches", () => require("./appWatches.js").removeAppWatches(id));
+  await step("secrets", () => require("./appSecrets.js").removeAppSecrets(id));
   try {
     require("../../shared/widgetBridge.js").setAppActivity(id, null);
   } catch {}

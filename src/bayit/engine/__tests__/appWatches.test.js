@@ -14,6 +14,11 @@ jest.mock("../appNotifications.js", () => ({
     return "n1";
   },
 }));
+const secrets = {};
+jest.mock("expo-secure-store", () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 5,
+  getItemAsync: async (k) => (k in secrets ? secrets[k] : null),
+}));
 const bg = [];
 jest.mock("../scripts/background.js", () => ({ syncBackgroundTask: (want, who) => bg.push([want, who]) }));
 
@@ -75,6 +80,47 @@ test("an app adds a watch; the background look notifies on a change", async () =
   expect(sent[0]).toMatchObject({ app: "m1", body: "2" });
   const list = await watchRequest({ op: "list" }, ctx());
   expect(list[0].value).toBe("2");
+});
+
+const orders = (...list) => JSON.stringify({ list: list.map(([key, state, name]) => ({ key, state, name })) });
+const newOrders = { id: "o", url: "https://x.com/o", field: "list", newItems: { id: "key", where: { state: "open" } }, title: "{{count}} new", body: "{{name}}" };
+
+test("newItems: only an item not seen before notifies, with its own fields", () => {
+  const w = cleanWatch(newOrders);
+  const one = stepWatch(w, orders(["a", "open", "First"]), 1);
+  expect(one.notify).toBeNull();
+  // Closed, or gone: nothing new.
+  const two = stepWatch(one.next, orders(["a", "closed", "First"]), 2);
+  expect(two.notify).toBeNull();
+  const three = stepWatch(two.next, orders(["b", "open", "Second"], ["c", "closed", "Third"]), 3);
+  expect(three.notify).toEqual({ title: "1 new", body: "Second" });
+  expect(stepWatch(three.next, orders(["b", "open", "Second"]), 4).notify).toBeNull();
+});
+
+test("newItems: an answer that isn't the list changes nothing", () => {
+  const one = stepWatch(cleanWatch(newOrders), orders(["a", "open", "First"]), 1);
+  const bad = stepWatch(one.next, "<html>sorry</html>", 2);
+  expect(bad.notify).toBeNull();
+  expect(bad.next.last).toBe(one.next.last);
+  expect(stepWatch(bad.next, orders(["a", "open", "First"]), 3).notify).toBeNull();
+});
+
+test("a sign-in in the headers is read from the secure storage for each look, and never kept with the watch", async () => {
+  secrets["bayit.app-secrets.m1"] = JSON.stringify({ token: "abc" });
+  await watchRequest({ op: "add", watch: { ...newOrders, headers: { Authorization: "Bearer {{secret:token}}" } } }, ctx());
+  const got = [];
+  const fetchImpl = async (url, o) => (got.push(o.headers.Authorization), { ok: true, text: async () => orders(["a", "open", "First"]) });
+  await runWatches(0, fetchImpl);
+  expect(got).toEqual(["Bearer abc"]);
+  expect(JSON.stringify(store)).not.toContain("abc");
+  // Signed out: no look at all, instead of one without the sign-in.
+  delete secrets["bayit.app-secrets.m1"];
+  await runWatches(60 * 60e3, fetchImpl);
+  expect(got).toHaveLength(1);
+});
+
+test("headers go only over https", () => {
+  expect(() => cleanWatch({ id: "a", url: "http://x.com", headers: { Authorization: "x" } })).toThrow();
 });
 
 test("no internet permission, no watch", async () => {
