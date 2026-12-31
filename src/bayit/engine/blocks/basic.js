@@ -11,6 +11,7 @@ import { View, ScrollView, TouchableOpacity, Platform } from "react-native";
 import Text from "../../../shared/i18n/Text";
 import Ionicons from "../../../shared/i18n/Ionicons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { EdgeContext } from "../react/edgeColors.js";
 import { registerBlock } from "../registry.js";
 import { darkTheme as T, flip } from "../../../shared/theme.js";
 import { formatValue, dataFieldLabel } from "../fields.js";
@@ -46,12 +47,13 @@ export const TabBarContext = React.createContext(true);
 function ScrollBlock({ children, block }) {
   const insets = useSafeAreaInsets();
   const hasTabBar = React.useContext(TabBarContext);
+  const edges = React.useContext(EdgeContext);
   // Room for the floating tab bar, like the built-in screens.
   const bottomPad = (Platform.OS === "ios" ? insets.bottom || 20 : 20) + 68;
   // A page that is one full-size React screen: it scrolls itself.
   const shown = (block?.children || []).filter((c) => !c.hidden);
   if (shown.length === 1 && shown[0].type === "react" && !(Number(shown[0].props?.height) > 0)) {
-    return <View style={{ flex: 1, backgroundColor: T.bg, paddingBottom: hasTabBar ? bottomPad - 20 : 0 }}>{children}</View>;
+    return <View style={{ flex: 1, backgroundColor: edges?.bottom || T.bg, paddingBottom: hasTabBar ? bottomPad - 20 : 0 }}>{children}</View>;
   }
   return (
     <ScrollView

@@ -31,6 +31,8 @@ import Svg, { Path, Circle, Rect, Line, Polyline, Polygon, G, Text as SvgTextBas
 import Animated, { FadeIn, FadeInUp, FadeInDown, SlideInRight, SlideInLeft, ZoomIn, FadeOut, LinearTransition } from "react-native-reanimated";
 import { isRTL, t } from "../../../shared/i18n";
 import { nativeComponent, toPlain } from "../native/nativeBridge.js";
+import { StatusBar } from "expo-status-bar";
+import { edgeColors, isDark } from "./edgeColors.js";
 import { nativeHostView } from "../native/hostView.js";
 import { scrollProps } from "./scrollStyle.js";
 import { AppBottomSheet, AppDatePicker, AppSwipeRow, AppStackHost, AppStackScreen, AppDrawPad, AppTouchArea, AppFollow, AppSwipeArea, GestureRefsContext } from "./AppParts.js";
@@ -180,6 +182,14 @@ function ModalBody({ style, children }) {
   return <View style={[{ flex: 1, direction: dir }, style]}>{children}</View>;
 }
 
+/** A screen that covers the whole phone may have another colour than the app: the clock is read on it. */
+function ModalClock({ node }) {
+  const { visible, transparent, presentationStyle, style } = node.props || {};
+  if (!visible || transparent || (presentationStyle && presentationStyle !== "fullScreen")) return null;
+  const { top } = edgeColors([{ type: "View", props: { style }, children: node.children }]);
+  return top ? <StatusBar style={isDark(top) ? "light" : "dark"} /> : null;
+}
+
 // A native package's view (Expo UI's SwiftUI / Jetpack Compose, a map...),
 // made directly: Expo UI looks at its children's own types (Text inside Text,
 // Picker items), so they can't be wrapped in MiniNode.
@@ -307,6 +317,7 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
           presentationStyle={props.presentationStyle}
           onRequestClose={events.onRequestClose || (() => {})}
         >
+          <ModalClock node={node} />
           <ModalBody style={props.style}>{renderChildren(node.children, send)}</ModalBody>
         </Modal>
       );

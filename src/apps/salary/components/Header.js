@@ -5,10 +5,12 @@ import * as Haptics from "expo-haptics";
 import Ionicons from "../../../shared/i18n/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { BlurView } from "expo-blur";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { darkTheme as T, themedStyles } from "../../../shared/theme.js";
 import { t } from "../../../shared/i18n";
 
 export default function Header({ viewMode, title, setViewMode, onOpenMenu, onHome, onHomeLongPress }) {
+  const insets = useSafeAreaInsets();
   // The page's title from the UI engine's layout; the fixed titles stay as
   // a fallback.
   const getTitle = () => {
@@ -39,7 +41,7 @@ export default function Header({ viewMode, title, setViewMode, onOpenMenu, onHom
           colors={T.gradients.accent}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
-          style={styles.topRow}
+          style={[styles.topRow, { paddingTop: insets.top + 14 }]}
         >
           <TouchableOpacity
             onPress={() => {

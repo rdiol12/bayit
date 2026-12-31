@@ -12,6 +12,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, ScrollView, TouchableOpacity, StyleSheet, Image, Animated, Easing, Platform, useWindowDimensions } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import * as Haptics from "expo-haptics";
@@ -249,6 +250,7 @@ export function AppSwitcher({ visible, items, onOpen, onCloseApp, onCloseAll, on
       pointerEvents={visible ? "auto" : "none"}
       testID="app-switcher"
     >
+      {visible ? <StatusBar style="light" /> : null}
       <TouchableOpacity activeOpacity={1} style={StyleSheet.absoluteFill} onPress={onDismiss} accessibilityLabel={t("חזרה לבית")} />
       <View style={flip({ flexDirection: "row-reverse", alignItems: "center", paddingHorizontal: 22, paddingTop: 14 })} pointerEvents="box-none">
         <Text style={flip({ flex: 1, color: "#fff", fontSize: 26, fontWeight: "900", textAlign: "right" })}>{t("אפליקציות פתוחות")}</Text>

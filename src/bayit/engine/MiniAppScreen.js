@@ -7,7 +7,8 @@
  * mini app's own data), and its scripts get api.store and api.require for
  * its code modules. goToPage stays inside the mini app.
  */
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { StatusBar } from "expo-status-bar";
 import { View, TouchableOpacity, StyleSheet, Platform, Animated, Easing, BackHandler, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Text from "../../shared/i18n/Text";
@@ -23,6 +24,7 @@ import { t, isRTL } from "../../shared/i18n";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { EDGE, backSwipeTarget, swipedBack } from "./react/AppParts.js";
 import { AppIdContext } from "./activeApp.js";
+import { EdgeContext, isDark } from "./react/edgeColors.js";
 
 export function useMiniAppEngine({ engine, app, layout, store, onSaveStore, onSetPermission, onSetWidget, onUpdateApp, onClose, pageId, setPageId }) {
   // Kept current during render (not in an effect), so blocks that run
@@ -91,8 +93,14 @@ export function useMiniAppEngine({ engine, app, layout, store, onSaveStore, onSe
  * it: a small handle at the top, like the one on an iOS sheet. A tap closes
  * the app, and pulling it down drags the whole app away with the finger.
  * (It used to be an X in the corner, like a web page's.)
+ *
+ * On a phone with a camera at the top it sits in the strip of the clock,
+ * under the camera, so it covers nothing of the app. It stays off the very
+ * edge, where a pull opens the phone's own notifications.
  */
-function CloseHandle({ top, onClose, onLongPress, gesture }) {
+const handleTop = (inset) => (inset >= 44 ? inset - 13 : inset);
+
+function CloseHandle({ top, color, onClose, onLongPress, gesture }) {
   return (
     <GestureDetector gesture={gesture}>
       <View collapsable={false} style={{ position: "absolute", top, alignSelf: "center", zIndex: 5, paddingHorizontal: 50, paddingBottom: 10 }}>
@@ -105,7 +113,7 @@ function CloseHandle({ top, onClose, onLongPress, gesture }) {
           accessibilityLabel={t("חזרה לבית")}
           style={{ marginTop: 2, paddingVertical: 4, paddingHorizontal: 10 }}
         >
-          <View style={{ width: 38, height: 5, borderRadius: 3, backgroundColor: T.textSecondary, opacity: 0.55 }} />
+          <View style={{ width: 38, height: 5, borderRadius: 3, backgroundColor: color, opacity: 0.4 }} />
         </TouchableOpacity>
       </View>
     </GestureDetector>
@@ -128,6 +136,19 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
   const behavior = app.behavior || {};
   const showTabs = behavior.tabBar !== "hidden" && tabs.length > 1;
   const showHeader = behavior.header !== false;
+
+  // The strip of the clock takes the app's own colour, and the clock turns
+  // white or black to be read on it (react/edgeColors.js).
+  const [colors, setColors] = useState(null);
+  const edges = useMemo(
+    () => ({
+      bottom: colors?.bottom || null,
+      report: (next) => setColors((now) => (now?.top === next?.top && now?.bottom === next?.bottom ? now : next)),
+    }),
+    [colors],
+  );
+  const top = (!showHeader && colors?.top) || T.bg;
+  const onDark = isDark(top);
 
   // Opens and closes like an app does: it grows in, and shrinks away.
   // Again each time it comes back from the background.
@@ -232,11 +253,12 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
       pointerEvents={active ? "auto" : "none"}
       style={[
         StyleSheet.absoluteFill,
-        { backgroundColor: T.bg, paddingTop: insets.top, zIndex: 1500, elevation: 15 },
+        { backgroundColor: top, paddingTop: insets.top, zIndex: 1500, elevation: 15 },
         active ? null : { display: "none" },
         { opacity: shown, transform: [{ translateX: drag.x }, { translateY: drag.y }, { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] },
       ]}
     >
+      {active ? <StatusBar style={onDark ? "light" : "dark"} /> : null}
       {showHeader ? (
         <View style={flip({ flexDirection: "row-reverse", alignItems: "center", paddingHorizontal: 14, paddingVertical: 10, gap: 10 })}>
           <View
@@ -266,14 +288,16 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
           </TouchableOpacity>
         </View>
       ) : behavior.closeButton === false ? null : (
-        <CloseHandle top={insets.top} onClose={close} onLongPress={onSwitcher} gesture={handlePan} />
+        <CloseHandle top={handleTop(insets.top)} color={onDark ? "#fff" : "#000"} onClose={close} onLongPress={onSwitcher} gesture={handlePan} />
       )}
       <GestureDetector gesture={edgePan}>
         <View style={{ flex: 1 }} collapsable={false}>
           <AppIdContext.Provider value={app.id}>
             <EngineContext.Provider value={miniEngine}>
               <TabBarContext.Provider value={showTabs}>
-                <PageView page={page} />
+                <EdgeContext.Provider value={edges}>
+                  <PageView page={page} />
+                </EdgeContext.Provider>
               </TabBarContext.Provider>
             </EngineContext.Provider>
           </AppIdContext.Provider>

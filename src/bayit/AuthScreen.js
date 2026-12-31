@@ -1,3 +1,4 @@
+import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useState } from "react";
 import {
   View,
@@ -66,6 +67,7 @@ export default function AuthScreen({ onAuthenticated, isEnabled }) {
 
   return (
     <View style={styles.container}>
+      <StatusBar style={T.statusBar} />
       <SafeAreaView style={styles.content}>
         <View style={styles.header}>
           <View style={styles.iconCircle}>

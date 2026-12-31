@@ -7,7 +7,7 @@
  * import { useData, useStore, api } from "salaryapp" gives the live salary
  * values, values kept in the mini app's store, and the app's actions.
  */
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { View, Platform, Dimensions, Alert, TouchableOpacity, StyleSheet } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { loadAppPackages } from "../appPackages.js";
@@ -27,6 +27,7 @@ import { explainError } from "../explainError.js";
 import { handleAppRequest } from "../appRequests.js";
 import { askNotificationsText } from "../appNotifications.js";
 import ReactTree from "../react/ReactTree.js";
+import { EdgeContext, edgeColors } from "../react/edgeColors.js";
 import { loadAppDb, saveAppDb, usesAppDb } from "../appDb.js";
 import { t, isRTL } from "../../../shared/i18n";
 import { applyTree } from "../react/treePatch.js";
@@ -403,6 +404,13 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
     perf.current.nodes = n;
   }, [tree]);
   const fill = !(Number(height) > 0);
+  // An app that fills the screen colours its edges too (MiniAppScreen).
+  const reportEdges = useContext(EdgeContext)?.report;
+  const ownScreen = fill && !error?.fatal;
+  useEffect(() => {
+    reportEdges?.(ownScreen && tree ? edgeColors(tree) : null);
+  }, [tree, ownScreen]);
+  useEffect(() => () => reportEdges?.(null), []);
   const errorText = error
     ? (() => {
         const head = error.line
