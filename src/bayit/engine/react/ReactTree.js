@@ -25,6 +25,8 @@ import Text from "../../../shared/i18n/Text";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import AppMap from "./MapPart.js";
+import AppWebView from "./WebPart.js";
+import AppVideo from "./VideoPart.js";
 import Svg, { Path, Circle, Rect, Line, Polyline, Polygon, G, Text as SvgTextBase, Ellipse } from "react-native-svg";
 import Animated, { FadeIn, FadeInUp, FadeInDown, SlideInRight, SlideInLeft, ZoomIn, FadeOut, LinearTransition } from "react-native-reanimated";
 import { isRTL, t } from "../../../shared/i18n";
@@ -343,6 +345,15 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
           onRegionChange={mapEvent("onRegionChange")}
         />
       );
+    }
+    case "WebView":
+    case "Video": {
+      // From the internet: only with the app's internet permission. Their
+      // events carry words and numbers, sent as they are.
+      const Part = node.type === "WebView" ? AppWebView : AppVideo;
+      const heard = {};
+      for (const name of node.events || []) heard[name] = (arg) => send({ type: "event", h: `${node.id}:${name}`, args: [toPlain(arg) ?? null] });
+      return <Part {...props} {...heard} allowNet={allowNet} />;
     }
     case "SwipeRow":
       return (

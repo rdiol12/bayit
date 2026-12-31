@@ -1042,5 +1042,129 @@ api.files.write("a.txt", "hi"); api.apps.open("Two", { x: 1 }); api.salary.month
     await wait();
     expect(out.find((m) => m.type === "request" && m.kind === "plugin").args).toEqual({ name: "device-info", input: { method: "battery" } });
   });
-});
 
+  // Answers every request the app made, like בית does.
+  const answer = (values) => {
+    for (const m of out.filter((x) => x.type === "request" && !x.answered)) {
+      m.answered = true;
+      send({ type: "response", rid: m.rid, ok: true, value: values(m) });
+    }
+  };
+
+  test("<WebView> of react-native-webview: asks for the internet, sends its commands once, hears messages", async () => {
+    start(`import { useRef, useState } from "react";
+import { View, Text, Button } from "react-native";
+import Web, { WebView } from "react-native-webview";
+export default function App() {
+  const web = useRef(null);
+  const [said, setSaid] = useState(Web === WebView ? "" : "different");
+  return (
+    <View>
+      <WebView ref={web} source={{ uri: "https://example.com" }} onMessage={(e) => setSaid(e.nativeEvent.data)} style={{ flex: 1 }} />
+      <Button title="go" onPress={() => { web.current.injectJavaScript("a()"); web.current.reload(); }} />
+      <Text testID="said">{said}</Text>
+    </View>
+  );
+}`);
+    await wait();
+    expect(out.find((m) => m.type === "error")).toBeUndefined();
+    expect(out.filter((m) => m.type === "request").map((m) => [m.kind, m.args])).toEqual([["map", { op: "allow" }]]);
+    const web = find(lastTree(), (n) => n.type === "WebView");
+    expect(web.props).toEqual({ source: { uri: "https://example.com" }, style: { flex: 1 }, commands: [] });
+    expect(web.events).toEqual(["onMessage"]);
+    send({ type: "event", h: `${find(lastTree(), (n) => n.type === "Button").id}:onPress`, args: [] });
+    send({ type: "event", h: `${web.id}:onMessage`, args: [{ data: "hi" }] });
+    await wait();
+    expect(find(lastTree(), (n) => n.type === "WebView").props.commands).toEqual([
+      { n: 1, op: "inject", value: "a()" },
+      { n: 2, op: "reload", value: null },
+    ]);
+    expect(find(lastTree(), (n) => n.props?.testID === "said").children).toEqual(["hi"]);
+  });
+
+  test("expo-video: a player and its view, events, and going on from the same place", async () => {
+    start(`import { useState } from "react";
+import { View, Text, Button } from "react-native";
+import { useEvent } from "expo";
+import { useVideoPlayer, VideoView } from "expo-video";
+export default function App() {
+  const [shown, setShown] = useState(true);
+  const [src, setSrc] = useState("https://example.com/a.mp4");
+  const player = useVideoPlayer(src, (p) => { p.loop = true; p.play(); });
+  const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });
+  const { status } = useEvent(player, "statusChange", { status: player.status });
+  return (
+    <View>
+      {shown ? <VideoView player={player} style={{ height: 200 }} contentFit="cover" /> : null}
+      <Button title="toggle" onPress={() => setShown((s) => !s)} />
+      <Button title="jump" onPress={() => { player.seekBy(10); player.playbackRate = 1.5; }} />
+      <Button title="next" onPress={() => setSrc("https://example.com/b.mp4")} />
+      <Text testID="state">{status + " " + isPlaying + " " + player.duration}</Text>
+    </View>
+  );
+}`);
+    await wait();
+    expect(out.find((m) => m.type === "error")).toBeUndefined();
+    const video = () => find(lastTree(), (n) => n.type === "Video");
+    const press = (title) => send({ type: "event", h: `${find(lastTree(), (n) => n.type === "Button" && n.props.title === title).id}:onPress`, args: [] });
+    const state = () => find(lastTree(), (n) => n.props?.testID === "state").children.join("");
+    const first = video();
+    expect(first.props).toMatchObject({ source: "https://example.com/a.mp4", autoPlay: true, startAt: 0, loop: true, contentFit: "cover", nativeControls: true, commands: [] });
+    const tell = (e) => send({ type: "event", h: `${video().id}:onEvent`, args: [{ load: video().props.load, duration: 100, currentTime: 0, ...e }] });
+    tell({ event: "status", status: "readyToPlay" });
+    tell({ event: "playing", isPlaying: true, currentTime: 20 });
+    await wait();
+    expect(state()).toBe("readyToPlay true 100");
+    press("jump");
+    await wait();
+    const [seek] = video().props.commands;
+    expect(seek.op).toBe("seek");
+    expect(seek.value).toBeGreaterThanOrEqual(30);
+    expect(seek.value).toBeLessThan(31);
+    expect(video().props.playbackRate).toBe(1.5);
+    // Hidden and shown again: a new view, from the same place, still playing.
+    press("toggle");
+    await wait();
+    expect(video()).toBeNull();
+    press("toggle");
+    await wait();
+    expect(video().props.startAt).toBeGreaterThanOrEqual(30);
+    expect(video().props.startAt).toBeLessThan(32);
+    expect(video().props).toMatchObject({ autoPlay: true, commands: [] });
+    // Another video: a load of its own, and late news about the old one is ignored.
+    const old = video().props.load;
+    press("next");
+    await wait();
+    expect(video().props).toMatchObject({ source: "https://example.com/b.mp4", startAt: 0 });
+    expect(video().props.load).not.toBe(old);
+    send({ type: "event", h: `${video().id}:onEvent`, args: [{ load: old, event: "status", status: "error", error: "x" }] });
+    await wait();
+    expect(state()).not.toContain("error");
+  });
+
+  test("expo-secure-store: kept through בית, text only", async () => {
+    start(`import { useEffect, useState } from "react";
+import { Text } from "react-native";
+import * as SecureStore from "expo-secure-store";
+export default function App() {
+  const [log, setLog] = useState([]);
+  useEffect(() => {
+    (async () => {
+      await SecureStore.setItemAsync("token", "abc");
+      const got = await SecureStore.getItemAsync("token");
+      await SecureStore.deleteItemAsync("token");
+      const no = (p) => p.then(() => "ok", () => "refused");
+      setLog([got, await no(SecureStore.setItemAsync("n", 5)), await no(SecureStore.getItemAsync("token", { requireAuthentication: true }))]);
+    })();
+  }, []);
+  return <Text testID="log">{log.join(",")}</Text>;
+}`);
+    for (let i = 0; i < 5; i++) {
+      await wait(20);
+      answer((m) => (m.args.op === "get" ? "abc" : true));
+    }
+    await wait();
+    expect(out.find((m) => m.type === "error")).toBeUndefined();
+    expect(find(lastTree(), (n) => n.props?.testID === "log").children).toEqual(["abc,refused,refused"]);
+  });
+});

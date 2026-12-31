@@ -720,6 +720,14 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           share: function (name) { return request("files", { op: "share", name: name }); },
           pick: function (o) { o = o || {}; return request("files", { op: "pick", types: o.types || null, as: o.as || "text" }); },
         },
+        // Short texts that must not be in the store (a sign-in from a server): in the phone's
+        // secure storage, for this app only. Not in backups and not in an app that is shared.
+        secrets: {
+          get: function (name) { return request("secrets", { op: "get", name: String(name) }); },
+          set: function (name, value) { return request("secrets", { op: "set", name: String(name), value: String(value) }); },
+          remove: function (name) { return request("secrets", { op: "remove", name: String(name) }); },
+          available: function () { return request("secrets", { op: "available" }); },
+        },
         // Other apps: the list, opening one with values, and messages between apps.
         apps: {
           list: function () { return request("apps", { op: "list" }); },
@@ -767,7 +775,7 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           end: function () { return request("liveActivity", { op: "end" }); },
           supported: function () { return request("liveActivity", { op: "supported" }); },
         },
-        // <Map> asks once for the internet (map pictures); this asks the same way.
+        // <Map>, <WebView> and <VideoView> ask once for the internet; this asks the same way.
         maps: {
           allow: function () { return request("map", { op: "allow" }); },
         },

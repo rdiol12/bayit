@@ -1563,4 +1563,10 @@ export default {
   "בחלון השיתוף מקישים \"שמירת תמונה\": תמונת האייקון נשמרת בתמונות. אחר כך נפתח קיצור חדש באפליקציית קיצורים, והקישור כבר מועתק.": "In the share sheet tap \"Save Image\": the icon picture is saved to Photos. Then a new shortcut opens in Shortcuts, with the link already copied.",
   "מקישים \"הוספת פעולה\", מחפשים \"בית\" ובוחרים \"פתיחת אפליקציה בבית\" ואת האפליקציה. (או: \"פתיחת URL\" ומדביקים את הקישור.)": "Tap \"Add Action\", search for \"Bayit\" and choose \"Open app in Bayit\" and the app. (Or: \"Open URLs\" and paste the link.)",
   "מקישים על השם למעלה ← \"הוספה למסך הבית\". נותנים שם, מקישים על הסמל ← \"בחירת תמונה\" ובוחרים את התמונה ששמרתם.": "Tap the name at the top → \"Add to Home Screen\". Give it a name, tap the icon → \"Choose Photo\" and pick the picture you saved.",
+  "הווידאו צריך אינטרנט. אפשר לאשר לאפליקציה הזו גישה לאינטרנט ב\"האפליקציות שלי\".": "The video needs the internet. You can allow this app to use the internet in \"My apps\".",
+  "צריך גרסה חדשה של בית פעם אחת, עם נגן הווידאו": "A new version of Bayit is needed once, with the video player",
+  "הדף צריך אינטרנט. אפשר לאשר לאפליקציה הזו גישה לאינטרנט ב\"האפליקציות שלי\".": "The page needs the internet. You can allow this app to use the internet in \"My apps\".",
+  "אין כאן שמירה מוצפנת": "There is no encrypted storage here",
+  "יותר מדי מידע לשמירה מוצפנת (עד {0} תווים)": "Too much for encrypted storage (up to {0} characters)",
+  "יותר מדי סודות לאפליקציה אחת ({0})": "Too many secrets for one app ({0})",
 };

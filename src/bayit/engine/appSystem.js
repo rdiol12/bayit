@@ -346,7 +346,7 @@ async function share(args, ctx) {
   throw new Error(t("פעולה לא מוכרת: {0}", op));
 }
 
-/** <Map>: its pictures come from the internet, so it asks for the app's permission (once). */
+/** <Map>, <WebView> and <VideoView> need the internet, so they ask for the app's permission (once). */
 async function map(args, ctx) {
   if (String(args.op) !== "allow") throw new Error(t("פעולה לא מוכרת: {0}", args.op));
   return !!(await ctx.allowInternet?.());

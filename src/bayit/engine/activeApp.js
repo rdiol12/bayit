@@ -7,10 +7,22 @@
 import React from "react";
 
 let active = null;
+const watching = new Set();
 export const setActiveAppId = (id) => {
-  active = id || null;
+  const next = id || null;
+  if (next === active) return;
+  active = next;
+  // It is set while בית draws: who listens is told right after.
+  Promise.resolve().then(() => watching.forEach((fn) => fn()));
 };
 export const activeAppId = () => active;
+/** Calls fn after another app comes to the screen. Returns how to stop. */
+export const onActiveApp = (fn) => {
+  watching.add(fn);
+  return () => {
+    watching.delete(fn);
+  };
+};
 
 /** The id of the app a part is drawn in (MiniAppScreen provides it). */
 export const AppIdContext = React.createContext(null);

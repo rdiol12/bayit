@@ -13,8 +13,20 @@ import { NATIVE_PACKAGES as BUILD_PACKAGES } from "./nativePackages.generated.js
 import { BUILTIN_PACKAGES } from "./builtinPackages.js";
 
 // The packages of every build (Expo UI), then the ones this build added.
-const NATIVE_PACKAGES = { ...BUILTIN_PACKAGES, ...BUILD_PACKAGES };
+const NATIVE_PACKAGES = { ...BUILTIN_PACKAGES, ...withoutGuarded(BUILD_PACKAGES) };
 import { t } from "../../../shared/i18n";
+
+/**
+ * Packages apps get only through Bayit's own parts (adapters.js), which keep
+ * its rules: each app reads only its own secrets, and a page or a video loads
+ * only with the app's internet permission. A build that adds one of them to
+ * its list must not hand apps the bare package.
+ */
+export function withoutGuarded(list) {
+  const out = { ...list };
+  for (const name of ["expo-secure-store", "react-native-webview", "expo-video"]) delete out[name];
+  return out;
+}
 
 const loaded = {};
 function load(pkg, list = NATIVE_PACKAGES) {

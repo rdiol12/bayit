@@ -4,6 +4,11 @@ Every change to בית (Bayit, formerly SalaryApp), newest first, grouped by wha
 Each line links to its pull request. Builds are numbered by hand since PR 81,
 so a change reaches the phone in the first build made after it merged.
 
+## December 31, 2026
+
+### Apps inside בית
+- Three more packages work in React apps, written as in their own docs: web pages (`WebView` from `react-native-webview`), video in the phone's own player (`useVideoPlayer` and `VideoView` from `expo-video`) and encrypted storage (`expo-secure-store`, or `api.secrets` in any app). Pages and videos load only over https and only with the app's internet permission, asked once; taking it back closes them. Cookies and sign-ins of a page are not kept or shared between apps. Each app reads only its own secrets; they stay out of backups and shared apps and go when the app is deleted. Needs the new build
+
 ## December 28, 2026
 
 ### Android

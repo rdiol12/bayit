@@ -319,7 +319,7 @@ const JSX = String.raw`
   // the app decides what each one draws.
   var COMPONENTS = ["View", "Text", "Image", "ScrollView", "TextInput", "Switch", "Pressable",
     "TouchableOpacity", "Button", "ActivityIndicator", "SafeAreaView", "KeyboardAvoidingView",
-    "Modal", "Icon", "LinearGradient", "AnimatedView", "NativeObjectView", "BottomSheet", "SheetHeader", "DatePicker", "SwipeRow", "DrawPad", "TouchArea", "Follow", "SwipeArea", "StackHost", "StackScreen", "Map",
+    "Modal", "Icon", "LinearGradient", "AnimatedView", "NativeObjectView", "BottomSheet", "SheetHeader", "DatePicker", "SwipeRow", "DrawPad", "TouchArea", "Follow", "SwipeArea", "StackHost", "StackScreen", "Map", "WebView", "Video",
     "Svg", "Path", "Circle", "Rect", "Line", "Polyline", "Polygon", "G", "SvgText", "Ellipse"];
   // Web tags work too: they become the native component closest to them.
   var WEB = {
@@ -519,6 +519,222 @@ const JSX = String.raw`
     }
     return { Map: MapView, MapView: MapView, Marker: Marker };
   }
+  // A page from the internet, as react-native-webview gives it (needs the app's internet permission, asked once):
+  // <WebView source={{ uri, headers } or { html, baseUrl }} injectedJavaScript onMessage={(e) => e.nativeEvent.data}
+  //   onLoad onError onHttpError onNavigationStateChange onOpenWindow ref />, and on the ref:
+  // injectJavaScript(code), postMessage(text), reload(), goBack(), goForward(), stopLoading().
+  function makeWebView(api) {
+    return function WebView(p) {
+      // What the ref was asked to do, in order: the app does each one once.
+      var st = React.useState([]);
+      var count = React.useRef(0);
+      React.useEffect(function () { askInternet(api); }, []);
+      React.useImperativeHandle(p.ref, function () {
+        var run = function (op, value) {
+          var c = { n: ++count.current, op: op, value: value === undefined ? null : String(value) };
+          st[1](function (list) { return list.concat([c]).slice(-200); });
+        };
+        return {
+          injectJavaScript: function (code) { run("inject", code); },
+          postMessage: function (text) { run("post", text); },
+          reload: function () { run("reload"); },
+          goBack: function () { run("goBack"); },
+          goForward: function () { run("goForward"); },
+          stopLoading: function () { run("stopLoading"); },
+        };
+      }, []);
+      return h("WebView", Object.assign(omit(p, ["ref", "children"]), { commands: st[0] }));
+    };
+  }
+  function askInternet(api) {
+    if (api.maps && api.maps.allow) api.maps.allow().catch(function () {});
+  }
+
+  // The phone's own video player, as expo-video gives it (https, with the app's internet permission):
+  // const player = useVideoPlayer("https://...", (p) => { p.loop = true; p.play(); });
+  // <VideoView player={player} style={{ width: "100%", aspectRatio: 16 / 9 }} />
+  // The real player lives in the app while a VideoView shows it; this one keeps where it is,
+  // so a view that comes back goes on from the same place.
+  var videoLoads = 0; // each video of each player gets a number of its own
+  function VideoPlayer(source) {
+    this._ = { source: source, load: ++videoLoads, n: 0, cmds: [], views: [], on: {}, status: source ? "loading" : "idle", wanted: false, playing: false, time: 0, at: 0, duration: 0,
+      loop: false, muted: false, volume: 1, playbackRate: 1, preservesPitch: true, timeUpdateEventInterval: 0 };
+  }
+  VideoPlayer.prototype = {
+    _redraw: function () { this._.views.forEach(function (f) { f(); }); },
+    _run: function (op, value) {
+      var s = this._;
+      s.cmds = s.cmds.concat([{ n: ++s.n, op: op, value: value === undefined ? null : value }]).slice(-200);
+      this._redraw();
+    },
+    _emit: function (name, payload) { (this._.on[name] || []).slice().forEach(function (f) { f(payload); }); },
+    _setTime: function (v) { this._.time = Math.max(0, Number(v) || 0); this._.at = Date.now(); },
+    // What the app says about the real player.
+    _heard: function (e) {
+      var s = this._;
+      if (e.load !== s.load) return; // about the video before this one
+      if (typeof e.duration === "number" && e.duration > 0) s.duration = e.duration;
+      if (e.event === "status") {
+        var old = s.status;
+        s.status = e.status;
+        if (old !== e.status) this._emit("statusChange", { status: e.status, oldStatus: old, error: e.error ? { message: e.error } : undefined });
+      } else if (e.event === "time") {
+        this._setTime(e.currentTime);
+        if (s.timeUpdateEventInterval > 0) this._emit("timeUpdate", { currentTime: s.time, bufferedPosition: e.bufferedPosition === undefined ? -1 : e.bufferedPosition });
+      } else if (e.event === "playing") {
+        this._setTime(e.currentTime);
+        var was = s.playing;
+        s.playing = s.wanted = !!e.isPlaying;
+        if (was !== s.playing) this._emit("playingChange", { isPlaying: s.playing, oldIsPlaying: was });
+      } else if (e.event === "end") {
+        this._setTime(s.duration);
+        this._emit("playToEnd");
+      }
+    },
+    play: function () { this._.wanted = true; this._run("play"); },
+    pause: function () { this._.wanted = false; this._run("pause"); },
+    replay: function () { this.currentTime = 0; this.play(); },
+    seekBy: function (seconds) { this.currentTime = this.currentTime + (Number(seconds) || 0); },
+    replace: function (source) {
+      var s = this._;
+      s.source = source;
+      s.load = ++videoLoads;
+      s.status = source ? "loading" : "idle";
+      s.duration = 0;
+      s.playing = false;
+      this._setTime(0);
+      this._redraw();
+    },
+    replaceAsync: function (source) { this.replace(source); return Promise.resolve(); },
+    addListener: function (name, fn) {
+      var on = this._.on;
+      (on[name] = on[name] || []).push(fn);
+      return { remove: function () { on[name] = on[name].filter(function (f) { return f !== fn; }); } };
+    },
+    removeListener: function (name, fn) { this._.on[name] = (this._.on[name] || []).filter(function (f) { return f !== fn; }); },
+    removeAllListeners: function (name) { this._.on[name] = []; },
+    release: function () { this._.on = {}; this.replace(null); },
+  };
+  Object.defineProperty(VideoPlayer.prototype, "currentTime", {
+    get: function () {
+      var s = this._;
+      if (!s.playing) return s.time;
+      var now = s.time + (Date.now() - s.at) / 1000 * s.playbackRate;
+      return s.duration ? Math.min(now, s.duration) : now;
+    },
+    set: function (v) { this._setTime(v); this._run("seek", this._.time); },
+  });
+  ["status", "playing", "duration"].forEach(function (k) {
+    Object.defineProperty(VideoPlayer.prototype, k, { get: function () { return this._[k]; } });
+  });
+  ["loop", "muted", "volume", "playbackRate", "preservesPitch", "timeUpdateEventInterval"].forEach(function (k) {
+    Object.defineProperty(VideoPlayer.prototype, k, {
+      get: function () { return this._[k]; },
+      set: function (v) {
+        if (k === "playbackRate") this._setTime(this.currentTime);
+        this._[k] = v;
+        this._redraw();
+      },
+    });
+  });
+  function useVideoPlayer(source, setup) {
+    var player = React.useMemo(function () {
+      var p = new VideoPlayer(source);
+      if (setup) setup(p);
+      return p;
+    }, [JSON.stringify(source === undefined ? null : source)]);
+    return player;
+  }
+  function makeVideoView(api) {
+    return function VideoView(p) {
+      var player = p.player;
+      var st = React.useState(0);
+      var start = React.useRef(null);
+      var s = player && player._;
+      React.useEffect(function () { askInternet(api); }, []);
+      React.useEffect(function () {
+        if (!s) return undefined;
+        var draw = function () { st[1](function (n) { return n + 1; }); };
+        s.views.push(draw);
+        draw(); // it may have changed since this was drawn
+        return function () {
+          s.views = s.views.filter(function (f) { return f !== draw; });
+          if (!s.views.length) { player._setTime(player.currentTime); s.playing = false; } // nothing plays without a view
+        };
+      }, [player]);
+      React.useImperativeHandle(p.ref, function () {
+        return {
+          enterFullscreen: function () { if (player) player._run("fullscreen", true); },
+          exitFullscreen: function () { if (player) player._run("fullscreen", false); },
+        };
+      }, [player]);
+      if (!s || !s.source) return h("View", { style: p.style });
+      // A new view, or a new video: from where the player is now, and only what is asked from here on.
+      if (!start.current || start.current.player !== player || start.current.load !== s.load) {
+        start.current = { player: player, load: s.load, from: s.n, at: player.currentTime, play: s.wanted };
+      }
+      var b = start.current;
+      return h("Video", {
+        style: p.style,
+        source: s.source,
+        load: b.load,
+        startAt: b.at,
+        autoPlay: b.play,
+        commands: s.cmds.filter(function (c) { return c.n > b.from; }),
+        loop: !!s.loop,
+        muted: !!s.muted,
+        volume: s.volume,
+        playbackRate: s.playbackRate,
+        preservesPitch: !!s.preservesPitch,
+        interval: s.timeUpdateEventInterval,
+        nativeControls: p.nativeControls !== false,
+        contentFit: p.contentFit || "contain",
+        allowsPictureInPicture: !!p.allowsPictureInPicture,
+        fullscreenOptions: p.fullscreenOptions || null,
+        onEvent: function (e) {
+          e = e.nativeEvent || e;
+          if (e.event === "fullscreen") {
+            var f = e.on ? p.onFullscreenEnter : p.onFullscreenExit;
+            if (f) f();
+          } else player._heard(e);
+        },
+      });
+    };
+  }
+  // expo's hooks for what a player reports: useEvent(player, "playingChange", { isPlaying: player.playing }).
+  function useEventListener(emitter, name, fn) {
+    var last = React.useRef(fn);
+    last.current = fn;
+    React.useEffect(function () {
+      var sub = emitter.addListener(name, function (e) { last.current(e); });
+      return function () { sub.remove(); };
+    }, [emitter, name]);
+  }
+  function useEvent(emitter, name, first) {
+    var st = React.useState(first === undefined ? null : first);
+    useEventListener(emitter, name, function (e) { st[1](e); });
+    return st[0];
+  }
+
+  // Encrypted storage, as expo-secure-store gives it: this app's own secrets only (see api.secrets).
+  function makeSecureStore(api) {
+    // Bayit can't ask for a face or a fingerprint here, so it doesn't pretend it did.
+    var check = function (o) {
+      if (o && o.requireAuthentication) return Promise.reject(new Error("requireAuthentication לא נתמך בבית"));
+      return null;
+    };
+    return {
+      __esModule: true,
+      getItemAsync: function (key, o) { return check(o) || api.secrets.get(key); },
+      setItemAsync: function (key, value, o) {
+        if (typeof value !== "string") return Promise.reject(new Error("אפשר לשמור רק טקסט. לערך אחר: JSON.stringify"));
+        return check(o) || api.secrets.set(key, value).then(function () {});
+      },
+      deleteItemAsync: function (key) { return api.secrets.remove(key).then(function () {}); },
+      isAvailableAsync: function () { return api.secrets.available(); },
+    };
+  }
+
   // A native view the bridge made (objc / java): <NativeView object={mapView} style={{ height: 300 }} />.
   function NativeView(p) { return h("NativeObjectView", { refId: p.object && p.object.__ref ? p.object.__ref : null, style: p.style }); }
 
@@ -925,6 +1141,10 @@ const JSX = String.raw`
         "react-native-svg": SVG,
         "react-native-maps": (function () { var m = makeMap(api); return { __esModule: true, default: m.MapView, Marker: m.Marker, PROVIDER_DEFAULT: null }; })(),
         "expo-linear-gradient": { LinearGradient: "LinearGradient" },
+        "react-native-webview": (function () { var W = makeWebView(api); return { __esModule: true, default: W, WebView: W }; })(),
+        "expo-video": { __esModule: true, useVideoPlayer: useVideoPlayer, createVideoPlayer: function (source) { return new VideoPlayer(source); }, VideoView: makeVideoView(api) },
+        "expo-secure-store": makeSecureStore(api),
+        expo: { __esModule: true, useEvent: useEvent, useEventListener: useEventListener },
         "@expo/vector-icons": { Ionicons: Icon },
         "react-native-reanimated": { __esModule: true, default: { View: AnimatedView, Text: "Text", ScrollView: "ScrollView" } },
       };
