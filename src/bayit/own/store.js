@@ -15,6 +15,7 @@ import { LANG_RUNTIMES } from "../engine/scripts/langs/runtimes.generated.js";
 import { OWN_TABLE } from "./table.generated.js";
 import { OWN_SOURCES } from "./sources.generated.js";
 import { buildModules, carryOver, countChanges, hashOf } from "./core.js";
+import { freshLoops } from "./loops.js";
 
 /** How long a launch must stay in the background to be one with no screen. */
 const BACKGROUND_MS = 3000;
@@ -56,12 +57,12 @@ export const inBuild = (path) => path in OWN_TABLE.files;
 export const hasPackage = (name) => name in OWN_TABLE.packages;
 
 let transform = null;
-/** The compiler the script sandbox already carries, run here. */
+/** The compiler the script sandbox already carries, run here: by Hermes, so its loops need the same care as the code it compiles (loops.js). */
 function compiler() {
   if (!transform) {
     const scope = {};
     // eslint-disable-next-line no-new-func
-    new Function("self", LANG_RUNTIMES.ts)(scope);
+    new Function("self", freshLoops(LANG_RUNTIMES.ts))(scope);
     transform = scope.__sucrase.transform;
   }
   return transform;

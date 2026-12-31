@@ -30,6 +30,7 @@ const isMadeByScript = (p) => /\.generated\.js$/.test(p);
 export function problemText(e) {
   const at = e.line ? `${e.path}:${e.line}` : e.path;
   if (e.kind === "worklet") return t("{0}: משתמש ב-{1}, ואת זה רק בנייה יכולה להכין", at, e.detail);
+  if (e.kind === "loop") return t("{0}: לולאה שהטלפון לא יכול להכין. אפשר להוציא את מה שבתוכה לפונקציה", at);
   if (e.kind === "package") return t("{0}: החבילה {1} לא נמצאת בבנייה הזו", at, e.detail);
   if (e.kind === "file") return t("{0}: הקובץ {1} לא נמצא", at, e.detail);
   return `${at}: ${e.detail}`;

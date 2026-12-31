@@ -11,6 +11,7 @@
  *
  * CommonJS, because scripts/own-code.js uses the same code during a build.
  */
+const { freshLoops } = require("./loops.js");
 
 const ROOT_FILES = ["App.js"];
 /** Rewritten by every build: never taken from a file, never sent in one. */
@@ -219,6 +220,12 @@ function compileFile(path, source, transform) {
   }
   const uses = WORKLETS.exec(withoutStrings(code).code);
   if (uses) throw new OwnCodeError("worklet", path, uses[1]);
+  try {
+    code = freshLoops(code);
+  } catch (e) {
+    if (!e.loopLine) throw e;
+    throw new OwnCodeError("loop", path, "", e.loopLine);
+  }
   return { code, needs: requiresIn(code) };
 }
 
