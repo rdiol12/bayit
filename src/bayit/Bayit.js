@@ -117,7 +117,7 @@ import useAppSystem, { noteAppOpened } from "./hooks/useAppSystem.js";
 import { appIndex, appsForShare, pickedShareApp } from "./engine/appSystem.js";
 import { giveShareTo } from "./engine/shareInbox.js";
 import { setLaunch, hasLaunch } from "./engine/appExtras.js";
-import { RunningApp, AppSwitcher, withOpened, snapView } from "./OpenApps.js";
+import { RunningApp, AppSwitcher, withOpened, drawOrder, snapView } from "./OpenApps.js";
 import { setActiveAppId } from "./engine/activeApp.js";
 import { isKnownBlockType } from "./engine/registry.js";
 import { runPhoneAction } from "./engine/phoneActions.js";
@@ -259,7 +259,9 @@ export default function App() {
     if (!homeOpen && !openMiniId) setOpenIds((ids) => (ids[ids.length - 1] === SALARY_APP_ID ? ids : withOpened(ids, SALARY_APP_ID)));
   }, [homeOpen, openMiniId]);
   // Leaving an app goes back to the home screen; the app stays open.
-  const closeMini = () => {
+  // `id`: the app that left; if another one was opened meanwhile, that one stays.
+  const closeMini = (id) => {
+    if (id && openMiniIdRef.current !== id) return;
     setOpenMiniId(null);
     setHomeOpen(true);
   };
@@ -1441,7 +1443,7 @@ export default function App() {
               />
             ) : null}
             {/* Every open app the user built; only the one on screen shows. */}
-            {openIds.map((id) => {
+            {drawOrder(openIds).map((id) => {
               if (id === SALARY_APP_ID) return null;
               const app = findMiniApp(fullConfig, id);
               if (!app) return null;
@@ -1454,7 +1456,7 @@ export default function App() {
                   active={openMiniId === id}
                   onSaveStore={(store) => saveMiniStore(id, store)}
                   onChangeApp={(change) => changeMiniApp(id, change)}
-                  onHome={closeMini}
+                  onHome={() => closeMini(id)}
                   onQuit={() => quitApp(id)}
                   onEdit={() => {
                     quitApp(id);

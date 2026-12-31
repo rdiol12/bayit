@@ -17,7 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
 import SwipeSheet from "../../../shared/components/SwipeSheet.js";
 import { darkTheme as T } from "../../../shared/theme.js";
-import { AppIdContext, activeAppId } from "../activeApp.js";
+import { AppIdContext, activeAppId, onActiveApp } from "../activeApp.js";
 
 /**
  * header: what stays above the scrolling part (from <SheetHeader>); dragging
@@ -232,6 +232,18 @@ export function AppStackScreen({ role = "top", swipe, animate, rtl, style, onBac
   const live = useRef({});
   live.current = { onBack };
   const appId = useContext(AppIdContext);
+  // Back from the background: the screen on top is at its place, whatever
+  // moved it when the app was left (a swipe that was cut in the middle).
+  useEffect(() => {
+    if (role !== "top" || !appId) return undefined;
+    return onActiveApp(() => {
+      if (activeAppId() !== appId) return;
+      for (const v of [away, shift]) {
+        v.stopAnimation();
+        v.setValue(0);
+      }
+    });
+  }, [role, appId]);
   const canSwipe = !!swipe && role === "top";
   useEffect(() => {
     if (!canSwipe) return undefined;

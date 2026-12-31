@@ -24,9 +24,9 @@ import MiniAppScreen, { useMiniAppEngine } from "./engine/MiniAppScreen.js";
 import { miniAppLayout } from "./engine/miniApps.js";
 import { isKnownBlockType } from "./engine/registry.js";
 
-import { MAX_OPEN_APPS, withOpened } from "./engine/activeApp.js";
+import { MAX_OPEN_APPS, withOpened, drawOrder } from "./engine/activeApp.js";
 
-export { MAX_OPEN_APPS, withOpened };
+export { MAX_OPEN_APPS, withOpened, drawOrder };
 
 let shot;
 /**

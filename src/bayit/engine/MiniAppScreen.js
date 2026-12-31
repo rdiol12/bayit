@@ -9,7 +9,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { StatusBar } from "expo-status-bar";
-import { View, TouchableOpacity, StyleSheet, Platform, Animated, Easing, BackHandler, useWindowDimensions } from "react-native";
+import { View, TouchableOpacity, StyleSheet, Platform, Animated, Easing, BackHandler, Keyboard, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Text from "../../shared/i18n/Text";
 import Ionicons from "../../shared/i18n/Ionicons";
@@ -125,10 +125,16 @@ function CloseHandle({ top, color, onClose, onLongPress, gesture }) {
  * `active` one is shown; the others stay mounted, hidden, just as they were
  * left. Leaving (the handle, the chevron, a swipe) only hides the app: it
  * keeps running until it is closed in the open apps switcher.
+ * A hidden app is only made see-through (HIDDEN), and keeps its size and its
+ * place. It used to get display: "none", which takes the size of everything
+ * in it away; an app that came back could then show its background alone.
  * onLeave runs as the app starts to leave (a picture for the switcher is
  * taken then, from viewRef); onSwitcher opens the switcher (long press on
  * the handle or the chevron).
  */
+export const SHOWN = { opacity: 1 };
+export const HIDDEN = { opacity: 0 };
+
 export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPageId, onClose, onEdit, active = true, onLeave, onSwitcher, viewRef }) {
   const insets = useSafeAreaInsets();
   const tabs = miniAppTabs(layout, app.tabsShown);
@@ -156,7 +162,7 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
   const closing = useRef(false);
   const drag = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   useEffect(() => {
-    if (!active) return;
+    if (!active) return Keyboard.dismiss(); // a field in a hidden app keeps no keyboard
     closing.current = false;
     drag.setValue({ x: 0, y: 0 });
     shown.setValue(0);
@@ -247,64 +253,70 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
   });
 
   return (
-    <Animated.View
-      ref={viewRef}
+    <View
       collapsable={false}
-      pointerEvents={active ? "auto" : "none"}
-      style={[
-        StyleSheet.absoluteFill,
-        { backgroundColor: top, paddingTop: insets.top, zIndex: 1500, elevation: 15 },
-        active ? null : { display: "none" },
-        { opacity: shown, transform: [{ translateX: drag.x }, { translateY: drag.y }, { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] },
-      ]}
+      pointerEvents={active ? "box-none" : "none"}
+      accessibilityElementsHidden={!active}
+      importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+      style={[StyleSheet.absoluteFill, { zIndex: 1500, elevation: 15 }, active ? SHOWN : HIDDEN]}
     >
-      {active ? <StatusBar style={onDark ? "light" : "dark"} /> : null}
-      {showHeader ? (
-        <View style={flip({ flexDirection: "row-reverse", alignItems: "center", paddingHorizontal: 14, paddingVertical: 10, gap: 10 })}>
-          <View
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 9,
-              backgroundColor: app.color || T.accent,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text style={{ fontSize: 19 }}>{app.emoji || "📱"}</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={flip({ color: T.text, fontSize: 18, fontWeight: "800", textAlign: "right" })} numberOfLines={1}>
-              {page?.title && page.title !== app.name && tabs.length > 1 ? page.title : app.name}
-            </Text>
-          </View>
-          {onEdit ? (
-            <TouchableOpacity onPress={onEdit} hitSlop={10} accessibilityLabel={t("עריכת האפליקציה")}>
-              <Ionicons name="color-wand-outline" size={22} color={T.accent} />
+      <Animated.View
+        ref={viewRef}
+        collapsable={false}
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: top, paddingTop: insets.top },
+          { opacity: shown, transform: [{ translateX: drag.x }, { translateY: drag.y }, { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] },
+        ]}
+      >
+        {active ? <StatusBar style={onDark ? "light" : "dark"} /> : null}
+        {showHeader ? (
+          <View style={flip({ flexDirection: "row-reverse", alignItems: "center", paddingHorizontal: 14, paddingVertical: 10, gap: 10 })}>
+            <View
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 9,
+                backgroundColor: app.color || T.accent,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ fontSize: 19 }}>{app.emoji || "📱"}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={flip({ color: T.text, fontSize: 18, fontWeight: "800", textAlign: "right" })} numberOfLines={1}>
+                {page?.title && page.title !== app.name && tabs.length > 1 ? page.title : app.name}
+              </Text>
+            </View>
+            {onEdit ? (
+              <TouchableOpacity onPress={onEdit} hitSlop={10} accessibilityLabel={t("עריכת האפליקציה")}>
+                <Ionicons name="color-wand-outline" size={22} color={T.accent} />
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity onPress={close} onLongPress={onSwitcher} delayLongPress={350} hitSlop={10} accessibilityLabel={t("חזרה לבית")}>
+              <Ionicons name="chevron-down" size={26} color={T.textSecondary} />
             </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity onPress={close} onLongPress={onSwitcher} delayLongPress={350} hitSlop={10} accessibilityLabel={t("חזרה לבית")}>
-            <Ionicons name="chevron-down" size={26} color={T.textSecondary} />
-          </TouchableOpacity>
-        </View>
-      ) : behavior.closeButton === false ? null : (
-        <CloseHandle top={handleTop(insets.top)} color={onDark ? "#fff" : "#000"} onClose={close} onLongPress={onSwitcher} gesture={handlePan} />
-      )}
-      <GestureDetector gesture={edgePan}>
-        <View style={{ flex: 1 }} collapsable={false}>
-          <AppIdContext.Provider value={app.id}>
-            <EngineContext.Provider value={miniEngine}>
-              <TabBarContext.Provider value={showTabs}>
-                <EdgeContext.Provider value={edges}>
-                  <PageView page={page} />
-                </EdgeContext.Provider>
-              </TabBarContext.Provider>
-            </EngineContext.Provider>
-          </AppIdContext.Provider>
-        </View>
-      </GestureDetector>
-      <FloatingButton isVisible={!!page?.fab} onPress={() => miniEngine.runAction(page?.fab)} />
-      {showTabs ? <BottomTabs viewMode={pageId} setViewMode={setPageId} tabs={tabs} /> : null}
-    </Animated.View>
+          </View>
+        ) : behavior.closeButton === false ? null : (
+          <CloseHandle top={handleTop(insets.top)} color={onDark ? "#fff" : "#000"} onClose={close} onLongPress={onSwitcher} gesture={handlePan} />
+        )}
+        <GestureDetector gesture={edgePan}>
+          <View style={{ flex: 1 }} collapsable={false}>
+            <AppIdContext.Provider value={app.id}>
+              <EngineContext.Provider value={miniEngine}>
+                <TabBarContext.Provider value={showTabs}>
+                  <EdgeContext.Provider value={edges}>
+                    <PageView page={page} />
+                  </EdgeContext.Provider>
+                </TabBarContext.Provider>
+              </EngineContext.Provider>
+            </AppIdContext.Provider>
+          </View>
+        </GestureDetector>
+        <FloatingButton isVisible={!!page?.fab} onPress={() => miniEngine.runAction(page?.fab)} />
+        {showTabs ? <BottomTabs viewMode={pageId} setViewMode={setPageId} tabs={tabs} /> : null}
+      </Animated.View>
+    </View>
   );
 }

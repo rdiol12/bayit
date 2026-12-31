@@ -182,7 +182,11 @@ export function ScriptHostProvider({ children }) {
       };
       let started = false;
       const entry = {
-        onMessage,
+        onMessage: (msg) => {
+          // What the app saved since: it starts with it if it starts again.
+          if (msg.type === "store") latest = { ...latest, appStore: msg.appStore || {} };
+          onMessage(msg);
+        },
         restart: () => {
           if (started) sendStart();
         },

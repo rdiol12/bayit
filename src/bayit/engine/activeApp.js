@@ -40,3 +40,10 @@ export function withOpened(ids, id, max = MAX_OPEN_APPS, keep = "salary") {
   let extra = next.filter((x) => x !== keep).length - max;
   return extra > 0 ? next.filter((x) => x === keep || x === id || extra-- <= 0) : next;
 }
+
+/**
+ * The open apps in the order they are drawn: always the same one, whichever
+ * was used last. Going by the last use would move an app's views out of the
+ * screen and in again each time another app is opened.
+ */
+export const drawOrder = (ids) => [...ids].sort();
