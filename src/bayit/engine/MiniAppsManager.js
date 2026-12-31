@@ -41,7 +41,7 @@ import { nativeVersions } from "./native/nativeBridge.js";
 import { pluginsSupported, pluginsUnsupportedReason, listPlugins, installPluginFile, removePlugin, pluginSignature, loadPlugin, callPlugin } from "./native/pluginStore.js";
 import { pickPluginFiles } from "./miniAppFiles.js";
 import { loadAppPackages, saveAppPackages, packageList } from "./appPackages.js";
-import { cleanPatches, buildMiniAppFile } from "./miniApps.js";
+import { cleanPatches, buildMiniAppFile, planAppUpdate } from "./miniApps.js";
 import { encodeAppQr, createAppQrCollector } from "./qr.js";
 import { QrShowModal, QrScanModal } from "./editor/QrModals.js";
 import {
@@ -793,7 +793,7 @@ function ModuleEditor({ app, mod, onSave, onDelete, onClose }) {
 
 // ---------- one app ----------
 
-function AppDetail({ draft, setDraft, dirty, onSave, onDelete, onOpen, onEditScreens, onHomeScreen, store, onClearStore, onBack, onPackages, onTestNotification }) {
+function AppDetail({ draft, setDraft, dirty, onSave, onUpdate, onDelete, onOpen, onEditScreens, onHomeScreen, store, onClearStore, onBack, onPackages, onTestNotification }) {
   const [moduleOpen, setModuleOpen] = useState(null); // module being edited, or {new:true}
   const [codeOpen, setCodeOpen] = useState(false); // the code workspace (all the app's files)
   const [qrCodes, setQrCodes] = useState(null); // the app as QR codes, being shown
@@ -872,6 +872,10 @@ function AppDetail({ draft, setDraft, dirty, onSave, onDelete, onOpen, onEditScr
             <Text style={[styles.smallBtnText, { color: T.accent }]}>{t("למסך הבית")}</Text>
           </TouchableOpacity>
         </View>
+        <TouchableOpacity style={[styles.smallBtn, styles.smallBtnAlt]} onPress={onUpdate} accessibilityRole="button">
+          <Ionicons name="cloud-download-outline" size={16} color={T.accent} />
+          <Text style={[styles.smallBtnText, { color: T.accent }]}>{t("עדכון האפליקציה מקובץ")}</Text>
+        </TouchableOpacity>
       </View>
 
       <Text style={styles.groupTitle}>{t("מסכים")}</Text>
@@ -1270,7 +1274,7 @@ export default function MiniAppsManager({
       setDraft(modules.reduce((a, m) => setModule(a, m), draft));
       modulesAdded = modules.length;
     } else if (modules.length) {
-      problems.push(t("קובצי קוד נטענים לתוך אפליקציה. פתחו קודם אפליקציה, או צרפו App.jsx."));
+      problems.push(t("קובצי קוד נטענים לתוך אפליקציה. פתחו את האפליקציה ב\"האפליקציות שלי\" ולחצו על \"עדכון האפליקציה מקובץ\", או צרפו App.jsx."));
     }
     if (added.length) onAddApps(added);
     const parts = [];
@@ -1278,6 +1282,46 @@ export default function MiniAppsManager({
     if (modulesAdded) parts.push(t("נוספו {0} מודולי קוד (שמרו כדי לשמור אותם)", modulesAdded));
     if (!parts.length && !problems.length) problems.push(t("לא נמצאה אפליקציה בקבצים"));
     setMessage({ error: !!problems.length && !parts.length, text: [...parts, ...problems].join("\n") });
+  };
+
+  // A new version of the open app, from a file: asked first, saved at once,
+  // and said when it is done. The app stays the same one (planAppUpdate).
+  const updateFromFile = async () => {
+    setMessage(null);
+    const fail = (text) => Alert.alert(t("העדכון לא הותקן"), text);
+    let picked;
+    try {
+      picked = await pickTextFiles();
+    } catch (e) {
+      return fail(String(e?.message || e));
+    }
+    if (!picked.length) return;
+    const plan = planAppUpdate(draft, picked.flatMap((f) => (f.zip ? f.files : [f])), { isKnownType: isKnownBlockType });
+    if (plan.problem) return fail(t(plan.problem));
+    const changes = [
+      plan.screens ? t("המסכים יתעדכנו") : null,
+      plan.replaced.length ? t("קבצים שיוחלפו: {0}", plan.replaced.length) : null,
+      plan.added.length ? t("קבצים חדשים: {0}", plan.added.length) : null,
+      plan.removed.length ? t("קבצים שיוסרו: {0}", plan.removed.join(", ")) : null,
+      plan.packages ? t("החבילות יתעדכנו") : null,
+    ].filter(Boolean);
+    // Another app's file, by mistake or not: said before anything is replaced.
+    if (changes.length && plan.from && plan.from !== draft.name) changes.unshift(t("האפליקציה שבקובץ: {0}", plan.from));
+    if (!changes.length) return Alert.alert(t("אין מה לעדכן"), t("הגרסה שבקובץ כבר מותקנת."));
+    const install = () => {
+      const app = { ...plan.app, name: plan.app.name.trim() || t("אפליקציה חדשה"), savedAt: Date.now() };
+      onSaveApp(app);
+      setDraft(app);
+      setMessage(t("{0} עודכנה", app.name));
+      Alert.alert(t("{0} עודכנה", app.name), plan.packages ? t("אם נוספו חבילות, מתקינים אותן למטה, תחת \"חבילות\".") : t("הנתונים שלה וההתחברויות נשארו."), [
+        { text: t("סגירה"), style: "cancel" },
+        { text: t("פתיחה"), onPress: () => onOpenApp(app.id) },
+      ]);
+    };
+    Alert.alert(t("לעדכן את {0}?", draft.name), [...changes, "", t("מה שהאפליקציה שמרה וההתחברויות שלה נשארים.")].join("\n"), [
+      { text: t("ביטול"), style: "cancel" },
+      { text: t("עדכון"), onPress: install },
+    ]);
   };
 
   // An app scanned from QR codes shown on another phone (see QrShowModal).
@@ -1359,6 +1403,7 @@ export default function MiniAppsManager({
             onEditScreens={() => leave(() => onEditScreens(draft.id))}
             onHomeScreen={() => leave(() => setHomeFor(saved || draft))}
             onClearStore={() => onClearStore(draft.id)}
+            onUpdate={updateFromFile}
             onTestNotification={async () => {
               try {
                 const on = { ...draft, name: draft.name.trim() || t("אפליקציה חדשה") };

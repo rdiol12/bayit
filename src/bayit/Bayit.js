@@ -955,7 +955,7 @@ export default function App() {
       }
       const lines = [];
       if (added.length) lines.push(added.length === 1 ? tr("נטענה האפליקציה {0}", added[0].name) : tr("נטענו {0} אפליקציות", added.length));
-      if (modules.length) lines.push(tr("קובצי קוד נטענים לתוך אפליקציה. פתחו קודם אפליקציה, או צרפו App.jsx."));
+      if (modules.length) lines.push(tr("קובצי קוד נטענים לתוך אפליקציה. פתחו את האפליקציה ב\"האפליקציות שלי\" ולחצו על \"עדכון האפליקציה מקובץ\", או צרפו App.jsx."));
       lines.push(...problems);
       if (!added.length && !lines.length) lines.push(tr("לא נמצאה אפליקציה בקבצים"));
       if (lines.length) Alert.alert(picked.name || "", lines.join("\n"));

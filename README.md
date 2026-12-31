@@ -85,6 +85,7 @@ From the home screen, **My apps** builds a whole app inside Bayit, with its own 
 - **Phone features**: haptics, notifications, sharing, printing to PDF, saving a file, picking a photo, and data saved per app (`api.store`).
 - **Design**: light or dark mode, main color, background, cards, text, 8 fonts, text size and corners.
 - **Files**: each app is also saved as a folder `miniapps/<id>/` with `app.json` and code files (`.js` `.ts` `.py` `.lua`). Copy files there from the Files app, or load them with "Load files", and the app picks each one up. You can also share a whole app as a file.
+- **Updates**: "Update the app from a file", at the top of the app's page, installs a new version over the app: a shared app file, or a .zip with a whole app or only the code files that changed. It says what will change and asks first. The app keeps its name, picture, permissions, saved data and sign-ins.
 
 ### React apps
 

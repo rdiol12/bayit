@@ -255,3 +255,49 @@ test("a .zip with package.json and patch files: the app gets its packages list a
   expect(r.apps[0].patches.map((p) => p.name)).toEqual(["date-fns+4.1.0.patch"]);
   expect(r.problems).toEqual([]);
 });
+
+describe("updating an app from a file", () => {
+  const { planAppUpdate, setModule, buildMiniAppFile, createMiniApp } = require("../miniApps.js");
+  const isKnownType = () => true;
+  const make = (now, name, main, files) => Object.entries(files).reduce((a, [n, code]) => setModule(a, { name: n, lang: "jsx", code }), createMiniApp({ name, now, react: main }));
+  const mine = { ...make(1, "Notes", "main 1", { List: "list 1", Old: "old 1" }), color: "#123456", permissions: { internet: true }, behavior: { header: true }, homeIconAdded: true };
+  const codeOf = (a) => Object.fromEntries(a.modules.map((m) => [m.name, m.code]));
+  const mainOf = (a) => a.layout.pages.home.root.children[0].props.code;
+
+  it("code files replace the ones with the same name and leave the rest", () => {
+    const plan = planAppUpdate(mine, [{ name: "new/List.jsx", text: "list 2" }, { name: "new/Row.jsx", text: "row" }], { isKnownType });
+    expect(plan).toMatchObject({ replaced: ["List"], added: ["Row"], removed: [], screens: false, packages: false, from: null });
+    expect(codeOf(plan.app)).toEqual({ List: "list 2", Old: "old 1", Row: "row" });
+    expect({ ...plan.app, modules: 0 }).toEqual({ ...mine, modules: 0 });
+  });
+  it("one code file alone is a file of the app, not a new app", () => {
+    const plan = planAppUpdate(mine, [{ name: "List.jsx", text: "list 3" }], { isKnownType });
+    expect([codeOf(plan.app).List, mainOf(plan.app)]).toEqual(["list 3", "main 1"]);
+  });
+  it("App.jsx is the main code, unless the app has a file of that name", () => {
+    const plan = planAppUpdate(mine, [{ name: "App.jsx", text: "main 2" }], { isKnownType });
+    expect([mainOf(plan.app), plan.screens, plan.added, mainOf(mine)]).toEqual(["main 2", true, [], "main 1"]);
+    const own = setModule(mine, { name: "App", lang: "jsx", code: "app 1" });
+    const other = planAppUpdate(own, [{ name: "App.jsx", text: "app 2" }, { name: "List.jsx", text: "list 1" }], { isKnownType });
+    expect([codeOf(other.app).App, mainOf(other.app), other.replaced]).toEqual(["app 2", "main 1", ["App"]]);
+  });
+  it("a whole app brings its screens and code, and the app stays the same one", () => {
+    const file = buildMiniAppFile(make(2, "Notes 2", "main 2", { List: "list 1", Row: "row" }));
+    const plan = planAppUpdate(mine, [{ name: "a/app.json", text: JSON.stringify(file) }], { isKnownType });
+    expect(plan).toMatchObject({ replaced: [], added: ["Row"], removed: ["Old"], screens: true, from: "Notes 2" });
+    expect(mainOf(plan.app)).toBe("main 2");
+    for (const k of ["id", "name", "color", "permissions", "behavior", "homeIconAdded"]) expect(plan.app[k]).toEqual(mine[k]);
+  });
+  it("the same version changes nothing", () => {
+    const plan = planAppUpdate(mine, [{ name: "app.json", text: JSON.stringify(buildMiniAppFile({ ...mine, id: "other" })) }], { isKnownType });
+    expect(plan).toMatchObject({ replaced: [], added: [], removed: [], screens: false, packages: false });
+  });
+  it("packages it asks for are added", () => {
+    const plan = planAppUpdate(mine, [{ name: "package.json", text: '{"dependencies":{"zod":"^3"}}' }, { name: "List.jsx", text: "list 1" }], { isKnownType });
+    expect([plan.packages, plan.app.packages]).toEqual([true, { zod: "^3" }]);
+  });
+  it("a file that is no update is refused", () => {
+    const two = [1, 2].map((n) => ({ name: `${n}.json`, text: JSON.stringify(buildMiniAppFile(make(n, "x", "m", {}))) }));
+    for (const files of [[], [{ name: "a.txt", text: "x" }], [{ name: "a.json", text: "{}" }], two]) expect(planAppUpdate(mine, files, { isKnownType }).problem).toBeTruthy();
+  });
+});

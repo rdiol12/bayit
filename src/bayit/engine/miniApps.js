@@ -446,6 +446,76 @@ export function appsFromFiles(files, { name, isKnownType, now = Date.now() } = {
   return { apps, modules: rest.map(toModule), problems, packages: manifest, patches: cleanPatches(patches) };
 }
 
+// ---- Updating an app from a file --------------------------------------------
+
+const jsonNode = (node) => (isObject(node) ? { ...node, id: undefined, children: (node.children || []).map(jsonNode) } : node);
+/** The screens without the ids of their parts, which every file has of its own. */
+const screensOf = (layout) => JSON.stringify([layout?.tabs, Object.entries(layout?.pages || {}).map(([id, p]) => [id, { ...p, root: jsonNode(p.root) }])]);
+
+/** The one React screen that a React app is made of, or null. */
+const reactMain = (layout) => {
+  const pages = Object.values(layout?.pages || {});
+  const parts = pages.length === 1 ? pages[0].root?.children || [] : [];
+  return parts.length === 1 && parts[0].type === "react" ? parts[0] : null;
+};
+
+/**
+ * What an app would be after an update from files, [{ name, text }] as in
+ * appsFromFiles. A file of a whole app brings its screens and all its code,
+ * and code that is not in it goes. Code files alone (loose, or in a .zip)
+ * replace the ones with the same name and leave the rest; App.jsx is the
+ * app's main code, unless it has a file of that name.
+ *
+ * The app stays the same one: its id, name, picture, look and permissions,
+ * and with the id everything it saved and its sign-ins.
+ *
+ * Returns { app, replaced, added, removed (names of code files), screens
+ * (whether they change), packages (the same), from (the name in an app file) },
+ * or { problem }.
+ */
+export function planAppUpdate(app, files, { isKnownType } = {}) {
+  const code = (files || []).filter((f) => langFromFileName(f.name));
+  const read = appsFromFiles(files, { name: app.name, isKnownType });
+  const hasAppFile = (files || []).some((f) => /\.json$/i.test(f.name) && !/(^|\/)package\.json$/i.test(f.name));
+  if (read.problems.length) return { problem: read.problems[0].message };
+  if (hasAppFile && read.apps.length !== 1) return { problem: "יש בקבצים יותר מאפליקציה אחת" };
+
+  let next = app;
+  if (hasAppFile) {
+    const [from] = read.apps;
+    next = { ...app, modules: from.modules };
+    if (screensOf(from.layout) !== screensOf(app.layout)) next = { ...next, layout: from.layout, tabsShown: from.tabsShown };
+  } else {
+    for (const f of code) {
+      const name = cleanModuleName(baseName(f.name));
+      const main = MAIN_FILE.test(baseName(f.name)) && !(app.modules || []).some((m) => m.name === name) ? reactMain(next.layout) : null;
+      if (main) {
+        const layout = JSON.parse(JSON.stringify(next.layout));
+        reactMain(layout).props.code = String(f.text ?? "");
+        next = { ...next, layout };
+      } else next = setModule(next, { name, lang: langFromFileName(f.name), code: f.text });
+    }
+  }
+  const packages = read.packages || (hasAppFile && Object.keys(read.apps[0].packages || {}).length ? read.apps[0].packages : null);
+  if (packages) next = { ...next, packages: { ...(app.packages || {}), ...packages } };
+  const patches = hasAppFile ? read.apps[0].patches || [] : read.patches;
+  if (patches.length) next = { ...next, patches: cleanPatches([...(app.patches || []).filter((p) => !patches.some((q) => q.name === p.name)), ...patches]) };
+  if (!hasAppFile && !code.length && !packages && !patches.length) return { problem: "לא נמצאה אפליקציה בקבצים" };
+
+  const before = new Map((app.modules || []).map((m) => [m.name, m]));
+  const after = new Map((next.modules || []).map((m) => [m.name, m]));
+  const names = [...after.keys()];
+  return {
+    app: next,
+    from: hasAppFile ? read.apps[0].name : null,
+    replaced: names.filter((n) => before.has(n) && (before.get(n).code !== after.get(n).code || before.get(n).lang !== after.get(n).lang)),
+    added: names.filter((n) => !before.has(n)),
+    removed: [...before.keys()].filter((n) => !after.has(n)),
+    screens: screensOf(next.layout) !== screensOf(app.layout),
+    packages: JSON.stringify([next.packages || {}, next.patches || []]) !== JSON.stringify([app.packages || {}, app.patches || []]),
+  };
+}
+
 // ---- Files on the phone ----------------------------------------------------
 // Each mini app is also kept as its own folder of files:
 //   apps/<id>/app.json                the design (pages, theme, behavior)
