@@ -82,7 +82,7 @@ From the home screen, **My apps** builds a whole app inside Bayit, with its own 
 ### What you can build
 
 - **Screens**: every block of the screen editor (cards, charts, rules, scripts), plus an image block and a free HTML/CSS block.
-- **Code in several languages**: JavaScript, TypeScript, Python, Lua and React (JSX/TSX). All of them ship inside the app and run in a closed sandbox with no network. Modules load with `api.require("name")`, and in Python with `import name`.
+- **Code in several languages**: JavaScript, TypeScript, Python, Lua, Ruby and React (JSX/TSX), in a closed sandbox with no network. All but Ruby ship inside the app; Ruby is downloaded once. [A whole app can be in any of them](#whole-apps-in-other-languages), or be a web page. Modules load with `api.require("name")`, and in Python with `import name`.
 - **Syntax checking**: every module is checked as you type and before saving. An error shows the line and the module's name.
 - **Phone features**: haptics, notifications, sharing, printing to PDF, saving a file, picking a photo, and data saved per app (`api.store`).
 - **Design**: light or dark mode, main color, background, cards, text, 8 fonts, text size and corners.
@@ -119,11 +119,53 @@ export default function App() {
   </tr>
 </table>
 
+### Loading a whole project
+
+Load a .zip of a project from a computer (Expo, React Native, or Python) and it opens as one app, as it is: folders and `@/` paths, screens by files (`expo-router`, with stacks and tabs), pictures, `.svg` and fonts, JSON data, Tailwind classes (NativeWind and the like), `EXPO_PUBLIC_` settings from `.env`, and `package.json` or `requirements.txt`. When it opens for the first time, one button installs every package its screens use, in the versions the project asks for. A package with Swift or Kotlin that Bayit doesn't have leaves an empty box in its place, and the rest works.
+
+What stays behind: tests, build settings, the `ios` and `android` folders, a server's code (it is kept but not run), secrets in `.env`, and files over 400 KB. A project that needs its server or its keys needs them here too.
+
+### Whole apps in other languages
+
+My apps → "New app in another language", or a .zip with `main.py`, `main.lua`, `main.rb` or `index.html`.
+
+```python
+from ui import *
+
+count = store.get("count", 0)          # saved on the phone
+place = ""
+
+def add():
+    global count
+    count += 1
+    store.set("count", count)
+    app.haptic()
+
+async def where():
+    global place
+    here = await app.device.location()  # asks the user first
+    place = f"{here['lat']:.3f}, {here['lng']:.3f}"
+
+def view():
+    return Screen(
+        Text(f"Count: {count}", size=40, bold=True),
+        Button("Add", on_press=add),
+        Button("Where am I?", on_press=where),
+        Text(place),
+        title="Counter",
+    )
+```
+
+- **The same parts in every language**: `Screen`, `Column`, `Row`, `Card`, `Text`, `Button`, `Input`, `Switch`, `Icon`, `Image`, charts, a `Canvas` to draw on and more, `store` for saved data, `app` for [what React apps get from `api`](#more-for-react-apps), timers (`app.every`, `app.after`) and `use("package")` for any npm package. In Lua: `ui.Button{ "Add", on_press = add }`. In Ruby: `Button("Add") { add }`. An error shows the file and the line.
+- **Python** starts at once with a small Python inside Bayit. An app that installs a package gets the full Python 3.14 (downloaded once, about 7 MB), with packages from PyPI: pure Python ones, and compiled ones made for the web (`numpy`). Packages that need C code nobody published that way (`torch`, `psutil`) say so.
+- **Ruby** is downloaded once, about 1 MB.
+- **A web page** (`index.html` with its `.css`, `.js` and pictures) fills the screen. `localStorage` is saved with the app. It has no internet of its own.
+
 ### Ready-made examples
 
 <img src="docs/screenshots/react-examples.png" alt="Example apps: a game, shift planner, receipts, night shift, my money, my payslip" width="100%">
 
-My apps → Examples has fourteen apps written in React, among them: **Catch the paycheck** (a game: drag a wallet to catch coins), **Shift planner** (a monthly board that adds shifts to the salary app and to the phone's calendar), **Receipts** (photograph receipts and send a file for a refund), **Night shift** (a 24-hour clock with overtime), **My money** and **My payslip** (gross to net). Their code is in [`docs/examples`](docs/examples), and each one is also a .zip you can open on the phone with "Open with Bayit".
+My apps → Examples has apps in React, one each in Python, Lua, Ruby and as a web page, and one whole Expo project. Among them: **Catch the paycheck** (a game: drag a wallet to catch coins), **Shift planner** (a monthly board that adds shifts to the salary app and to the phone's calendar), **Receipts** (photograph receipts and send a file for a refund), **Night shift** (a 24-hour clock with overtime), **My money** and **My payslip** (gross to net). Their code is in [`docs/examples`](docs/examples), and each one is also a .zip you can open on the phone with "Open with Bayit".
 
 <img src="docs/screenshots/everyday-apps.png" alt="Everyday apps: notes, drawing, weather, habits, focus" width="100%">
 
@@ -144,8 +186,9 @@ Not everything has to be about pay. There are everyday apps too: **Notes** (sear
 | Video | `import { useVideoPlayer, VideoView } from "expo-video"`, as in Expo's docs: `const player = useVideoPlayer("https://…", (p) => p.play())` and `<VideoView player={player} style={{ aspectRatio: 16 / 9 }} />`. The phone's own player and controls, full screen included, with `play`, `pause`, `seekBy`, `replace`, `currentTime`, `playbackRate`, `volume`, `muted`, `loop`, and events through `useEvent` / `useEventListener` from `expo`. The source can carry `headers`. Only https, and only with the app's internet permission. It pauses when another app comes to the screen. Floating window: `allowsPictureInPicture` and `startsPictureInPictureAutomatically` keep it playing over the other apps when the user leaves (on iPhone also when they go to another app inside Bayit), with `onPictureInPictureStart` / `Stop` and `ref.startPictureInPicture()`. Full screen by turning the phone: `fullscreenOptions={{ enable: true, autoEnterOnRotate: true }}` fills the screen when the phone is turned sideways while the video plays, and returns when it is turned back. `onSwipeDown` hears a swipe down on the video, for example to make it small. |
 | Playing from two phones | `const room = await api.rooms.create({ game: "tictactoe", players: 2 })`, and on the other phone `await api.rooms.join(code, { game: "tictactoe" })`. `room.code` is what the other player types (`room.link` for an app from the store), `room.send(data)` passes any JSON up to 4 KB, and `room.on((e) => …)` hears `message` (`from`, `data`, in the same order for everyone, yours too), `players`, `offline`, `online` and `closed`. `room.me` is your seat and `room.players` is `[{ seat, name, here }]`. After a dropped connection it goes on by itself; joining again with the same code gives the same seat and all the messages from the first. It goes over [the store of apps](#the-store-of-apps), so the store must be on and the player signed in. The app gets no sign-in and no address, and names only of players who agreed. At most 20 messages in 2 seconds; a room ends after 10 minutes with nobody in it. |
 | Encrypted storage | For what doesn't belong in the store, like a sign-in from a server: `import * as SecureStore from "expo-secure-store"` with `getItemAsync`, `setItemAsync` and `deleteItemAsync`, or `api.secrets.get/set/remove` in any app. Kept in the phone's Keychain / Keystore, up to 2048 bytes each and 50 per app. An app reads only its own, they are not in backups or in an app you share, and deleting the app deletes them. An app you allowed "direct phone access" calls the phone itself, so this separation can't hold it back: allow that only to apps you trust. |
-| npm packages | On the app's page → "Packages": type a name (`date-fns`, `zod`, `chess.js`) and tap "Install". Bayit downloads only then, keeps only the files in use, compiles them itself (import/export and JSX), and after that `import` works offline. A `package.json` in a .zip says what to install, and `.patch` files (like patch-package) fix packages before use. JavaScript only: a package with Swift or Kotlin needs a new build of Bayit. |
-| Packages with Swift/Kotlin | Added at build time: the app puts them on a list ("Copy the list for the build"), you paste it into the `native_packages` box when you start a build (or add them to `native-packages.json`), and the build installs and compiles them (`scripts/native-packages.js`). After that `import MapView from "react-native-maps"` works: Bayit draws the components, and functions are called through it and return plain values. |
+| npm packages | On the app's page → "Packages": search npm by words or type a name (`date-fns`, `zod@3`, `firebase`) and tap to install; tap a package again to choose another version, and "Check for updates" says what is newer. Bayit downloads only then, checks every file's signature, keeps only the files in use, compiles them itself (import/export, JSX, TypeScript), and after that `import` works offline. An app that lacks a package offers to install it where the error shows. A `package.json` in a .zip says what to install, and `.patch` files (like patch-package) fix packages before use. A shared app carries the exact versions and signatures, so the other phone gets the same files. Up to 10 MB of packages per app. |
+| Popular packages with Swift/Kotlin | Bayit has its own version of more than 60, under their usual names and with nothing to install: `expo-camera`, `expo-location`, `expo-sensors`, `expo-audio`, `expo-file-system`, `expo-notifications`, `expo-contacts`, `expo-calendar`, `expo-image-picker`, `expo-sqlite`, `expo-symbols`, `react-native-mmkv`, `react-native-gesture-handler`, `react-native-reanimated`, `react-native-safe-area-context`, AsyncStorage and more ([the list](src/bayit/engine/phoneKitNames.js)). What is private (location, camera, microphone, contacts, calendar, reminders, steps) the user allows for each app by itself, and can take back on the app's page. |
+| Other packages with Swift/Kotlin | Without them an app still opens: such a part is an empty box with the package's name. To have one, add it at build time: the app puts them on a list ("Copy the list for the build"), you paste it into the `native_packages` box when you start a build (or add them to `native-packages.json`), and the build installs and compiles them (`scripts/native-packages.js`). After that `import MapView from "react-native-maps"` works: Bayit draws the components, and functions are called through it and return plain values. |
 | Compiled plugins (experimental) | Swift/Kotlin code that loads **without** a new build, like LiveContainer: a folder in [`native-plugins`](native-plugins) is built by the "Build native plugin" workflow into a `.salaryplugin` file. Open it in My apps → Plugins, and apps call it with `api.plugin("device-info", { method: "battery" })`. On iPhone the file must be signed with the same certificate as Bayit (secrets `IOS_CERT_P12_BASE64` and `IOS_CERT_PASSWORD`). The plugin loader itself ships in one build. |
 | Straight to the phone, nothing compiled | `objc` (iPhone) and `java` (Android) from `"salaryapp"` call any class and method of the phone by name, through the Objective-C runtime and Java reflection, with nothing to build: `const dev = await objc.UIDevice.currentDevice(); await dev.batteryLevel()`. In Objective-C an underscore is a colon (`setTorchModeOnWithLevel_error_(0.5, null)`), `Cls.new("initWithStyle", 2)` creates an object, and `x.ui.method()` runs on the UI thread on Android. The app asks once for "direct phone access". The "Straight to the phone" example shows live data, the flashlight, brightness, haptics and a class explorer. SwiftUI and CryptoKit are separate, in the next row. The bridge ships in one build. |
 | Straight to the phone: callbacks and views | The phone calls the app back: `objc.block("@@", (data, err) => …)` for completion handlers, `objc.delegate(["MKMapViewDelegate"], { mapView_regionDidChangeAnimated_(m) {…} })` for delegates, and `java.proxy("android.hardware.SensorEventListener", { onSensorChanged(e) {…} })` for Android listeners. `<NativeView object={map} />` shows a phone view (a MapKit map, CalendarView, a camera preview) inside the app's screen. `objc.loadFramework("MapKit")` loads an Apple framework. Any struct works (numbers in `values`), and an `NSError **` that comes back filled becomes an error with its message. If Bayit closes in the middle of a direct call, the next launch turns off direct access for the app that caused it and shows a message. |
@@ -421,7 +464,7 @@ eas build --platform ios --profile production
 |---|---|
 | React Native + Expo | The app framework |
 | react-reconciler + WebView | React apps running in a sandbox |
-| MicroPython (wasm), Fengari, TypeScript | Script languages for apps |
+| MicroPython (wasm), Pyodide, Fengari, Opal, TypeScript | Languages for apps |
 | expo-sqlite | A database for each app |
 | Objective-C runtime / Java reflection | Direct phone access |
 | React Native Reanimated | Animations |
@@ -452,7 +495,7 @@ SalaryApp/
 │   │   ├── own/                # Changing Bayit's own code from inside it
 │   │   └── engine/             # The engine that runs apps: screens, blocks, scripts,
 │   │       ├── react/          #   React apps in a sandbox, drawn components,
-│   │       ├── scripts/        #   languages (JS, TS, Python, Lua), triggers,
+│   │       ├── scripts/        #   languages (JS, TS, Python, Lua, Ruby), triggers,
 │   │       ├── native/         #   direct phone access (objc/java/swift/kotlin), plugins
 │   │       ├── editor/         #   the screen editor
 │   │       └── MiniAppsManager.js # "My apps": create, edit, packages, permissions

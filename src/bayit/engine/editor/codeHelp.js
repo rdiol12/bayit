@@ -52,6 +52,7 @@ const BY_PREFIX = [
 const KEYWORDS = {
   js: "const let return if else for while function async await try catch throw new typeof true false null undefined".split(" "),
   python: "def return if elif else for while in import from try except raise True False None and or not lambda".split(" "),
+  ruby: "def end do return if elsif else unless while case when then true false nil and or not each map".split(" "),
   lua: "local function return if then elseif else end for while do in true false nil and or not".split(" "),
 };
 KEYWORDS.ts = [...KEYWORDS.js, "type", "interface"];
@@ -65,12 +66,14 @@ export function localSymbols(text, lang = "js") {
   const res =
     lang === "python"
       ? [/\bdef\s+(\w+)/g, /\bclass\s+(\w+)/g, /^\s*(\w+)\s*=(?!=)/gm, /\bfor\s+(\w+)\s+in\b/g, /\bimport\s+(\w+)/g]
+      : lang === "ruby"
+      ? [/\bdef\s+(\w+)/g, /\bclass\s+(\w+)/g, /(?<![\w@])@?(\w+)\s*=(?!=)/g, /\|\s*(\w+)/g]
       : lang === "lua"
         ? [/\blocal\s+function\s+(\w+)/g, /\bfunction\s+(\w+)/g, /\blocal\s+(\w+)/g, /\bfor\s+(\w+)/g]
         : [/\b(?:const|let|var|function|class|type|interface)\s+([A-Za-z_$][\w$]*)/g, /\bimport\s+([A-Za-z_$][\w$]*)/g];
   for (const re of res) for (const m of src.matchAll(re)) add(m[1]);
   // Destructuring and parameters: const { a, b } = …, (x, y) => …, function f(a, b)
-  if (lang !== "python" && lang !== "lua") {
+  if (lang !== "python" && lang !== "lua" && lang !== "ruby") {
     for (const m of src.matchAll(/\b(?:const|let|var)\s*[{[]([^}\]]*)[}\]]/g)) m[1].split(",").forEach((p) => add(p.split(":").pop().split("=")[0].trim()));
     for (const m of src.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)) m[1].split(",").forEach((p) => add(p.split("=")[0].replace(/[:?].*$/, "").trim()));
   }

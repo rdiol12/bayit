@@ -202,7 +202,11 @@ const PYTHON = String.raw`
     check: function (code) {
       return boot(null, []).then(function (mp) {
         try { mp.runPython("compile(" + JSON.stringify(String(code)) + ", '<code>', 'exec')"); }
-        catch (e) { throw pyError(e); }
+        catch (e) {
+          // match and except* are only in the whole Python, which isn't here to check them.
+          if (/^[ \t]*(match|case)\b.*:[ \t]*(#.*)?$/m.test(code) || /^[ \t]*except\*/m.test(code)) return;
+          throw pyError(e);
+        }
       });
     },
     // The result is the variable "result" (Python has no top-level return).
@@ -309,9 +313,11 @@ const JSX = String.raw`
     if (stack.length) err("<" + stack[stack.length - 1].name + "> לא נסגר", stack[stack.length - 1].line);
   }
 
-  function runModule(code, api, req) {
-    var module = { exports: {} };
-    new Function("api", "module", "exports", "require", toJs(code, true))(api, module, module.exports, req);
+  // module: given when the file may be asked for again before it is done (files that import each other).
+  var appProcess = { env: { NODE_ENV: "production" } }; // process.env in the app's own code
+  function runModule(code, api, req, module) {
+    module = module || { exports: {} };
+    new Function("api", "module", "exports", "require", "process", toJs(code, true))(api, module, module.exports, req, appProcess);
     return module.exports;
   }
 
@@ -320,6 +326,7 @@ const JSX = String.raw`
   var COMPONENTS = ["View", "Text", "Image", "ScrollView", "TextInput", "Switch", "Pressable",
     "TouchableOpacity", "Button", "ActivityIndicator", "SafeAreaView", "KeyboardAvoidingView",
     "Modal", "Icon", "LinearGradient", "AnimatedView", "NativeObjectView", "BottomSheet", "SheetHeader", "DatePicker", "SwipeRow", "DrawPad", "TouchArea", "Follow", "SwipeArea", "StackHost", "StackScreen", "Map", "WebView", "Video",
+    "Picker", "Camera", "Blur", "Glass",
     "Svg", "Path", "Circle", "Rect", "Line", "Polyline", "Polygon", "G", "SvgText", "Ellipse"];
   // Web tags work too: they become the native component closest to them.
   var WEB = {
@@ -362,9 +369,20 @@ const JSX = String.raw`
     try { out.style = props.style({ pressed: false }); } catch (e) { out.style = undefined; }
     return out;
   }
+  var wind = null; // className, for projects made with Tailwind (windKit.js)
   function translate(type, props) {
     var to = WEB[type];
-    if (!to) return { type: type, props: props };
+    if (!to && wind && typeof props.className === "string") {
+      var look = wind(props.className);
+      props = Object.assign({}, props, { className: undefined, style: props.style ? [look, props.style] : look }, /(^|\s)truncate(\s|$)/.test(props.className) && type === "Text" ? { numberOfLines: 1 } : null);
+      if (typeof props.contentContainerClassName === "string") { props.contentContainerStyle = [wind(props.contentContainerClassName), props.contentContainerStyle]; delete props.contentContainerClassName; }
+    }
+    if (!to) {
+      // <ScrollView refreshControl={<RefreshControl refreshing onRefresh />}>.
+      var rc = type === "ScrollView" && props.refreshControl && props.refreshControl.props;
+      if (rc || props.refreshControl) props = Object.assign({}, props, rc ? { refreshing: !!rc.refreshing, onRefresh: rc.onRefresh, refreshTint: rc.tintColor || (rc.colors && rc.colors[0]) } : null, { refreshControl: undefined });
+      return { type: type, props: props };
+    }
     var p = {};
     for (var k in props) {
       if (k === "className" || k === "onClick" || k === "onChange" || k === "htmlFor" || k === "src" || k === "alt" || k === "type") continue;
@@ -434,7 +452,7 @@ const JSX = String.raw`
     rn.SectionList = FlatList;
     rn.Animated = { View: AnimatedView, Text: "Text", ScrollView: "ScrollView", Image: "Image" };
     rn.LayoutAnimation = { configureNext: function () {}, Presets: {} };
-    rn.I18nManager = { isRTL: !!start.rtl };
+    rn.I18nManager = { isRTL: !!start.rtl, doLeftAndRightSwapInRTL: true, allowRTL: function () {}, forceRTL: function () {}, swapLeftAndRightInRTL: function () {}, getConstants: function () { return { isRTL: !!start.rtl, doLeftAndRightSwapInRTL: true }; } };
     return rn;
   }
 
@@ -913,9 +931,65 @@ const JSX = String.raw`
         },
       });
 
+      // What a ref on a part of the screen can do. The app does it on the real one.
+      function HostRef() {}
+      function view(inst, op, args) {
+        return new Promise(function (ok) { setTimeout(ok, 0); }).then(function () { return api.__ask("view", Object.assign({ op: op, id: inst.id }, args || {})); });
+      }
+      var quiet = function () {};
+      HostRef.prototype = {
+        focus: function () { view(this, "focus").catch(quiet); },
+        blur: function () { view(this, "blur").catch(quiet); },
+        clear: function () { view(this, "clear").catch(quiet); },
+        isFocused: function () { return false; },
+        scrollTo: function (o, x, animated) {
+          if (typeof o === "number") o = { y: o, x: x || 0, animated: animated !== false };
+          view(this, "scrollTo", { x: (o && o.x) || 0, y: (o && o.y) || 0, animated: !o || o.animated !== false }).catch(quiet);
+        },
+        scrollToEnd: function (o) { view(this, "scrollToEnd", { animated: !o || o.animated !== false }).catch(quiet); },
+        flashScrollIndicators: function () {},
+        getScrollResponder: function () { return this; },
+        getInnerViewNode: function () { return this; },
+        getScrollableNode: function () { return this; },
+        getNode: function () { return this; },
+        measure: function (f) { view(this, "measure").then(function (b) { if (b) f(0, 0, b.width, b.height, b.x, b.y); }, quiet); },
+        measureInWindow: function (f) { view(this, "measure").then(function (b) { if (b) f(b.x, b.y, b.width, b.height); }, quiet); },
+        measureLayout: function (to, f) {
+          Promise.all([view(this, "measure"), to && to.id ? view(to, "measure") : { x: 0, y: 0 }]).then(function (r) { if (r[0] && r[1]) f(r[0].x - r[1].x, r[0].y - r[1].y, r[0].width, r[0].height); }, quiet);
+        },
+        setNativeProps: function (p) { live(this, p.style ? Object.assign({}, p, { style: Object.assign({}, flatStyle(this.props.style), flatStyle(p.style)) }) : p); },
+      };
+      // Values that move (animations): only the parts that moved are sent, not
+      // the screen. The app says it drew them before it is sent many more.
+      var livePending = {};
+      var liveOut = 0;
+      var liveAt = 0;
+      var liveTimer = null;
+      function live(inst, props) {
+        if (!instances[inst.id]) return;
+        inst.props = Object.assign({}, inst.props, props);
+        touch(inst);
+        livePending[inst.id] = Object.assign(livePending[inst.id] || {}, plainValue(props, 0));
+        sendLive();
+      }
+      function sendLive() {
+        var ids = Object.keys(livePending);
+        if (!ids.length || scheduled) return; // a new tree is on its way, with these in it
+        if (liveOut >= 2 && Date.now() - liveAt < 250) {
+          if (!liveTimer) liveTimer = setTimeout(function () { liveTimer = null; sendLive(); }, 260);
+          return;
+        }
+        var list = ids.map(function (id) { return [Number(id), livePending[id]]; });
+        livePending = {};
+        liveOut++;
+        liveAt = Date.now();
+        post({ type: "live", list: list });
+      }
+
       // ---- the renderer: instances are plain objects ----
       var nextId = 1;
       var container = { children: [] };
+      var kit = null; // the rest of react-native (rnKit.js), once api is there
       // Every instance by id (events find their handler here), and which
       // ones changed since the last tree was sent, with the path up to them.
       var instances = {};
@@ -966,6 +1040,7 @@ const JSX = String.raw`
           scheduled = false;
           var patch = sentOnce;
           sentOnce = true;
+          livePending = {}; // in the tree already
           var msg = { type: "tree", tree: serialize(!patch), patch: patch };
           // How long the app's own code took for the tap behind this tree.
           if (eventAt) { msg.ms = Date.now() - eventAt; eventAt = 0; }
@@ -986,14 +1061,15 @@ const JSX = String.raw`
         rendererVersion: "1",
         getRootHostContext: function () { return {}; },
         getChildHostContext: function (ctx) { return ctx; },
-        getPublicInstance: function (i) { return i; },
+        // A ref on it: the app keeps the real part at hand, for focus() and the like.
+        getPublicInstance: function (i) { if (i && i.type && !i.wantsRef) { i.wantsRef = true; touch(i); } return i; },
         shouldSetTextContent: function () { return false; },
         createInstance: function (type, props) {
-          var tr = translate(type, pressStyle(props));
+          var tr = translate(type, kit.responderProps(pressStyle(props)));
           if (typeof tr.type !== "string" || (COMPONENTS.indexOf(tr.type) < 0 && tr.type.indexOf("Native:") !== 0)) {
             throw new Error("אין רכיב בשם " + type + ". אפשר: " + COMPONENTS.join(", ") + ", או תגיות כמו div, span, p, img, button, input");
           }
-          var inst = { id: nextId++, type: tr.type, web: type, props: tr.props, children: [], touched: true };
+          var inst = Object.assign(new HostRef(), { id: nextId++, type: tr.type, web: type, props: tr.props, children: [], touched: true });
           instances[inst.id] = inst;
           return inst;
         },
@@ -1013,7 +1089,7 @@ const JSX = String.raw`
         commitUpdate: function (inst, type, oldProps, newProps) {
           // A redraw in the app's code gives every part new props, most of
           // them equal to the old ones: only a real change is sent.
-          var next = translate(type, pressStyle(newProps)).props;
+          var next = translate(type, kit.responderProps(pressStyle(newProps))).props;
           var same = sameValue(inst.props, next, 0);
           inst.props = next;
           if (!same) touch(inst);
@@ -1058,7 +1134,7 @@ const JSX = String.raw`
       var sendAll = false;
       function plainValue(v, depth) {
         if (v == null || typeof v === "number" || typeof v === "string" || typeof v === "boolean") return v;
-        if (depth > 8 || typeof v === "function" || typeof v === "symbol") return undefined;
+        if (depth > 8 || typeof v === "function" || typeof v === "symbol" || v instanceof HostRef || v.$$typeof) return undefined;
         if (Array.isArray(v)) return v.map(function (x) { return plainValue(x, depth + 1); });
         if (typeof v === "object") {
           var o = {};
@@ -1093,6 +1169,7 @@ const JSX = String.raw`
         var kids = inst.children.map(node).filter(function (x) { return x !== null; });
         var out = { id: inst.id, type: inst.type, props: props };
         if (ev.length) out.events = ev;
+        if (inst.wantsRef) out.ref = 1;
         if (kids.length) out.children = kids;
         return out;
       }
@@ -1104,7 +1181,7 @@ const JSX = String.raw`
       // ---- errors ----
       function report(err, where) {
         post({ type: "error", error: String((err && err.message) || err), line: (err && err.__line) || null,
-          module: (err && err.__module) || null, where: where || null });
+          module: (err && err.__module) || null, where: where || null, missing: (err && err.__missing) || null });
       }
       var root = R.createContainer(container, C.ConcurrentRoot, null, false, null, "",
         function (e) { report(e, "render"); }, function (e) { report(e, "render"); }, function () {}, function () {});
@@ -1146,9 +1223,11 @@ const JSX = String.raw`
           api.store.set(key, v);
         }];
       };
+      var RN = nativeModule(start, api);
+      kit = self.__rnKit({ React: React, api: api, start: start, rn: RN, live: live, view: view, ask: api.__ask, HostRef: HostRef });
       var builtins = {
         react: React,
-        "react-native": nativeModule(start, api),
+        "react-native": RN,
         salaryapp: Object.assign({ api: api, objc: api.objc, java: api.java, swift: api.swift, kotlin: api.kotlin, BottomSheet: BottomSheet, SheetHeader: SheetHeader, DatePicker: DatePicker, SwipeRow: SwipeRow, DrawPad: DrawPad, TouchArea: TouchArea, Follow: Follow, SwipeArea: SwipeArea, NativeView: NativeView, useData: useData, useStore: useStore, db: appDb, useQuery: useQuery, Icon: Icon, Stack: makeStack(start), useNav: useNav, AnimatedView: AnimatedView }, makeCharts(start), (function () { var m = makeMap(api); return { Map: m.Map, Marker: m.Marker }; })()),
         "react-native-svg": SVG,
         "react-native-maps": (function () { var m = makeMap(api); return { __esModule: true, default: m.MapView, Marker: m.Marker, PROVIDER_DEFAULT: null }; })(),
@@ -1157,12 +1236,85 @@ const JSX = String.raw`
         "expo-video": { __esModule: true, useVideoPlayer: useVideoPlayer, createVideoPlayer: function (source) { return new VideoPlayer(source); }, VideoView: makeVideoView(api), isPictureInPictureSupported: function () { return true; } },
         "expo-secure-store": makeSecureStore(api),
         expo: { __esModule: true, useEvent: useEvent, useEventListener: useEventListener },
-        "@expo/vector-icons": { Ionicons: Icon },
-        "react-native-reanimated": { __esModule: true, default: { View: AnimatedView, Text: "Text", ScrollView: "ScrollView" } },
+        "react-native-reanimated": kit.reanimated,
+        "react-native-gesture-handler": kit.gestures,
       };
+      // Bayit's own versions of packages with Swift / Kotlin (phoneKit.js).
+      var phoneMods = self.__phoneKit({ React: React, api: api, start: start, rn: RN, kit: kit, ask: api.__ask, listen: api.__listen, db: appDb, HostRef: HostRef, Icon: Icon, view: view });
+      Object.keys(phoneMods).forEach(function (n) {
+        var made = null;
+        Object.defineProperty(builtins, n, { enumerable: true, configurable: true, get: function () { return made || (made = phoneMods[n]()); } });
+      });
+      // Tailwind's words in className, for a project that has them.
+      wind = null;
+      if (start.paths && start.paths.wind) {
+        var win = start.window || { width: 390, height: 844 }, words = self.__wind({ dark: start.scheme === "dark", width: win.width, height: win.height, os: start.os, rtl: !!start.rtl });
+        var brand = Object.keys(start.paths.wind).length ? start.paths.wind : null, looks = {};
+        wind = function (w) { return looks[w] || (looks[w] = words(w, brand)); };
+        var asIs = function (C) { return C; };
+        ["nativewind", "react-native-css", "uniwind", "react-native-css-interop"].forEach(function (n) {
+          var scheme = { colorScheme: start.scheme || "light", setColorScheme: function () {}, toggleColorScheme: function () {} };
+          builtins[n] = { __esModule: true, cssInterop: asIs, remapProps: asIs, styled: asIs, useCssElement: function (C, p) { return h(C, p); }, withUniwind: asIs, vars: function () { return {}; }, useColorScheme: function () { return scheme; }, colorScheme: { get: function () { return scheme.colorScheme; }, set: function () {} }, useUniwind: function () { return { theme: scheme.colorScheme }; }, Uniwind: { setTheme: function () {} }, useCSSVariable: function () { return undefined; }, useUnstableNativeVariable: function () { return undefined; }, verifyInstallation: function () { return true; } };
+          ["components", "components/index", "components/react-native-safe-area-context"].forEach(function (x) { builtins[n + "/" + x] = RN; });
+        });
+      }
+      builtins.expo.registerRootComponent = function (C) { RN.AppRegistry.registerComponent("main", function () { return C; }); };
+      // Screens by files (expo-router), for a project that has them.
+      var router = null;
+      {
+        var at = ((start.paths && start.paths.router) || "app") + "/";
+        Object.defineProperty(builtins, "expo-router", { enumerable: true, configurable: true, get: function () {
+          return router || (router = self.__routerKit({ React: React, rn: RN, start: start, Icon: Icon, symbol: builtins["expo-symbols"].SymbolView,
+            files: Object.keys(byPath).filter(function (p) { return p.slice(0, at.length) === at; }).map(function (p) { return p.slice(at.length); }),
+            load: function (f) { return req("./" + byPath[at + f]); } }));
+        } });
+        ["native-tabs", "unstable-native-tabs", "ui"].forEach(function (x) { Object.defineProperty(builtins, "expo-router/" + x, { enumerable: false, get: function () { var r = builtins["expo-router"]; return x === "ui" ? r.__ui : r.__native; } }); });
+        ["entry", "stack", "tabs", "build/layouts/Tabs"].forEach(function (x) { Object.defineProperty(builtins, "expo-router/" + x, { enumerable: false, get: function () { var r = builtins["expo-router"]; return x === "stack" ? Object.assign({ default: r.Stack }, r) : /abs$/.test(x) ? Object.assign({ default: r.Tabs }, r) : r; } }); });
+      }
+      // Packages with Swift / Kotlin that aren't in this build: the project still
+      // opens. Their parts are drawn as an empty box with the name, and calling
+      // one says once that it isn't there.
+      var AWAY = {};
+      (start.away || []).forEach(function (n) { AWAY[n] = 1; });
+      var toldAway = {};
+      function standIn(n) {
+        var tell = function (what) {
+          if (toldAway[n]) return;
+          toldAway[n] = 1;
+          report(new Error(n + ": " + what + " צריכה קוד Swift או Kotlin שלא נמצא בגרסה הזו של בית. החלק הזה לא יעבוד, והשאר כן"), "event");
+        };
+        var made = {};
+        var part = function (name) {
+          var Part = function (p) {
+            React.useEffect(function () { tell("<" + name + ">"); }, []);
+            return h("View", { style: [{ minHeight: 44, borderWidth: 1, borderStyle: "dashed", borderColor: "#8E8E93", borderRadius: 8, alignItems: "center", justifyContent: "center", padding: 8 }, p.style] },
+              h("Text", { style: { color: "#8E8E93", fontSize: 12 } }, n), p.children && typeof p.children !== "function" ? p.children : null);
+          };
+          Part.displayName = name;
+          return Part;
+        };
+        var call = function (name) {
+          var f = function (a) {
+            tell(name + "()");
+            if (/^(wrap|with|create)/.test(name) && (typeof a === "function" || (a && a.$$typeof))) return a;
+            if (/^use[A-Z]/.test(name)) return new Proxy({}, { get: function (t, k) { return typeof k === "string" && k !== "then" ? member(k) : undefined; } });
+            if (!/^(get|is|has|request|load|start|stop|open|show|fetch|check|set|read|write|connect|present|confirm|create)/.test(name)) return undefined;
+            var no = Promise.reject(new Error(n + "." + name));
+            no.catch(function () {}); // said once already
+            return no;
+          };
+          return new Proxy(f, { get: function (t, k) { return k in t ? t[k] : typeof k === "string" && k !== "then" ? member(k) : undefined; } });
+        };
+        var member = function (k) { return made[k] || (made[k] = /^[A-Z]/.test(k) && !/^[A-Z0-9_]+$/.test(k) ? part(k) : call(k)); };
+        return new Proxy({ __esModule: true }, { get: function (t, k) { return k in t ? t[k] : typeof k !== "string" || k === "then" ? undefined : k === "default" ? made.default || (made.default = Object.assign(part(n), {})) : member(k); } });
+      }
       // Bundled packages (lodash, dayjs, zustand): no network needed.
       var PKGS = self.__sandboxPackages || {};
       for (var pk in PKGS) builtins[pk] = PKGS[pk];
+      if (PKGS.zustand && !PKGS.zustand.default) builtins.zustand = Object.assign({}, PKGS.zustand, { __esModule: true, default: PKGS.zustand.create });
+      builtins["expo/fetch"] = { __esModule: true, fetch: function (u, o) { return fetch(u, o); } };
+      builtins["@expo/metro-runtime"] = {};
+      builtins["server-only"] = builtins["client-only"] = {};
       // JSX compiled by packages with React's automatic runtime.
       var jsxRt = function (type, props, key) {
         var p = Object.assign({}, props);
@@ -1203,12 +1355,15 @@ const JSX = String.raw`
         builtins["@expo/ui/jetpack-compose/modifiers"] = Object.assign({ __esModule: true }, EUI.compose);
       }
 
-      // ---- npm packages the user installed (packages.js has the same rules) ----
+      // ---- npm packages the user installed (packages.js says how they are kept) ----
       var PK = start.packages || {};
+      // One of Bayit's own (lodash, dayjs, zustand) in another version the app installed.
+      Object.keys(PKGS).forEach(function (n) { if (PK[n] && PK[n].user && (!PK[n].entries || PK[n].entries[""] !== undefined)) Object.defineProperty(builtins, n, { enumerable: true, configurable: true, get: function () { return pkLoad(n, pkEntry(n, "")); } }); });
       var pkCache = {};
-      var NODE_ONLY = { fs: 1, path: 1, os: 1, child_process: 1, http: 1, https: 1, net: 1, tls: 1, crypto: 1, stream: 1, zlib: 1, dns: 1, cluster: 1, worker_threads: 1, readline: 1, vm: 1, module: 1 };
-      var proc = { env: { NODE_ENV: "production" }, browser: true, platform: "", version: "", versions: {}, argv: [], cwd: function () { return "/"; },
-        nextTick: function (f) { var a = [].slice.call(arguments, 1); Promise.resolve().then(function () { f.apply(null, a); }); } };
+      var nodeKit = self.__nodeKit ? self.__nodeKit(function (n) { return builtins[n]; }, api) : { modules: {}, process: {}, missing: function (n) { throw new Error(n); }, names: {} };
+      if (start.paths && start.paths.env) Object.assign(nodeKit.process.env, start.paths.env);
+      appProcess = nodeKit.process;
+      if (!appProcess.env) appProcess.env = {};
       var pkName = function (s) { var p = s.split("/"); return s.charAt(0) === "@" ? p.slice(0, 2).join("/") : p[0]; };
       var pkNorm = function (p) {
         var out = [];
@@ -1217,52 +1372,48 @@ const JSX = String.raw`
       };
       var pkFile = function (files, p) {
         p = pkNorm(p);
-        var c = [p, p + ".js", p + ".cjs", p + ".mjs", p + ".jsx", p + ".json", p + "/index.js", p + "/index.cjs", p + "/index.mjs", p + "/index.json"];
-        for (var i = 0; i < c.length; i++) if (files[c[i]] !== undefined) return c[i];
+        var ends = [".native.js", ".native.ts", ".native.tsx", "", ".js", ".cjs", ".mjs", ".jsx", ".json", ".ts", ".tsx"];
+        var c = ends.map(function (e) { return p + e; }).concat(ends.slice(4).map(function (e) { return (p ? p + "/" : "") + "index" + e; }));
+        if (/\.[cm]?jsx?$/.test(p)) c.push(p.replace(/\.[cm]?jsx?$/, ".ts"), p.replace(/\.[cm]?jsx?$/, ".tsx"));
+        for (var i = 0; i < c.length; i++) if (c[i] && files[c[i]] !== undefined) return c[i];
         if (files[p + "/package.json"] !== undefined) {
-          try { var mn = JSON.parse(files[p + "/package.json"]).main; if (mn) return pkFile(files, p + "/" + mn); } catch (e) {}
+          try {
+            var pj = JSON.parse(files[p + "/package.json"]);
+            var mains = [pj["react-native"], pj.browser, pj.main, pj.module];
+            for (var k = 0; k < mains.length; k++) { var r = typeof mains[k] === "string" && pkFile(files, p + "/" + mains[k]); if (r) return r; }
+          } catch (e) {}
         }
         return null;
       };
-      var COND = ["react-native", "browser", "require", "default", "import"];
-      var pkPick = function (tg) {
-        if (typeof tg === "string") return tg;
-        if (Array.isArray(tg)) { for (var i = 0; i < tg.length; i++) { var r = pkPick(tg[i]); if (r) return r; } return null; }
-        if (tg && typeof tg === "object") for (var j = 0; j < COND.length; j++) if (tg[COND[j]] !== undefined) { var r2 = pkPick(tg[COND[j]]); if (r2) return r2; }
-        return null;
-      };
-      var pkEntry = function (pj, files, sub) {
-        var ex = pj.exports;
-        if (ex && typeof ex === "object" && !Array.isArray(ex) && Object.keys(ex).some(function (k) { return k.charAt(0) === "."; })) {
-          var key = sub ? "./" + sub : ".";
-          var tg = ex[key];
-          if (tg === undefined) {
-            Object.keys(ex).some(function (k) {
-              var pre = k.split("*")[0];
-              if (k.indexOf("*") < 0 || key.indexOf(pre) !== 0) return false;
-              var t0 = pkPick(ex[k]);
-              if (t0) tg = t0.replace("*", key.slice(pre.length));
-              return true;
-            });
-          }
-          var t1 = pkPick(tg);
-          var f1 = t1 && pkFile(files, t1);
-          if (f1) return f1;
-        } else if (!sub && ex) {
-          var f2 = pkFile(files, pkPick(ex) || "");
-          if (f2) return f2;
+      // The file an import of the package (or of a path in it) opens.
+      var pkEntry = function (key, sub) {
+        var p = PK[key];
+        if (p.entries && p.entries[sub] !== undefined) return p.entries[sub];
+        if (!sub && p.main) return p.main;
+        if (!p.entries && sub) {
+          // Installed before entries were kept: its own "exports" say it.
+          var way = function (x) {
+            if (typeof x === "string") return pkFile(p.files, x);
+            var c = ["react-native", "browser", "require", "default", "import"];
+            for (var i = 0; x && i < c.length; i++) { var f = x[c[i]] && way(x[c[i]]); if (f) return f; }
+            return null;
+          };
+          try { var ex = JSON.parse(p.files["package.json"]).exports; var hit = ex && ex["./" + sub] && way(ex["./" + sub]); if (hit) return hit; } catch (e) {}
         }
-        if (sub) return pkFile(files, sub);
-        var fields = ["react-native", "browser", "main", "module"];
-        for (var i = 0; i < fields.length; i++) if (typeof pj[fields[i]] === "string") { var f3 = pkFile(files, pj[fields[i]]); if (f3) return f3; }
-        return pkFile(files, "index");
+        return pkFile(p.files, sub);
       };
-      // Compiled the first time it is needed: import/export and JSX.
+      // Compiled the first time it is needed: import/export, JSX and TypeScript.
       var pkCompile = function (code, file) {
-        if (!/(^|[\n;}])\s*(import|export)\b/.test(code) && !/<[A-Za-z][\w.]*[\s/>]/.test(code) && !/\.mjs$/.test(file)) return code;
+        code = code.replace(/\bimport\.meta\.url\b/g, '"file:///' + file + '"').replace(/\bimport\.meta\b/g, "({})");
+        var ts = /\.tsx?$/.test(file);
+        if (!ts && !/(^|[\n;}])\s*(import|export)\b/.test(code) && !/<[A-Za-z][\w.-]*[\s\/>]/.test(code) && !/\.mjs$/.test(file)) return code;
+        // Plain JavaScript that only looked like something else (minified code): as it is.
+        if (!ts && !/\.mjs$/.test(file)) try { new Function(code); return code; } catch (e) {}
+        var kinds = ts ? (/x$/.test(file) ? ["jsx", "typescript", "imports"] : ["typescript", "imports"]) : /@flow/.test(code) ? ["jsx", "flow", "imports"] : ["jsx", "imports"];
         try {
-          return S.transform(code, { transforms: /@flow/.test(code) ? ["jsx", "flow", "imports"] : ["jsx", "imports"], production: true, jsxRuntime: "classic" }).code;
+          return S.transform(code, { transforms: kinds, production: true, jsxRuntime: "classic" }).code;
         } catch (e) {
+          if (ts) throw e;
           return code; // plain JS that only looked like JSX
         }
       };
@@ -1270,68 +1421,221 @@ const JSX = String.raw`
         var key = name + ":" + file;
         if (pkCache[key]) return pkCache[key].exports;
         var files = PK[name].files;
-        var module = { exports: {} };
+        var module = { exports: {}, id: key, loaded: false };
         pkCache[key] = module;
         try {
           if (/\.json$/i.test(file)) module.exports = JSON.parse(files[file]);
+          else if (/\.(png|jpe?g|gif|webp)$/i.test(file)) module.exports = { uri: files[file] };
           else {
             var dir = file.indexOf("/") >= 0 ? file.slice(0, file.lastIndexOf("/")) : "";
+            var links = (PK[name].links || {})[file] || {};
             var localReq = function (spec) {
               spec = String(spec);
+              if (Object.prototype.hasOwnProperty.call(links, spec)) {
+                if (links[spec] === false) return {};
+                spec = links[spec];
+                if (spec.slice(0, 2) === "./") return pkLoad(name, spec.slice(2));
+              }
+              if (/\.(css|scss|ttf|otf|woff2?|mp3|wav|svg|html)$/i.test(spec)) return {}; // not kept
               if (spec.charAt(0) === "." || spec.charAt(0) === "/") {
                 var f = pkFile(files, spec.charAt(0) === "/" ? spec : dir + "/" + spec);
                 if (!f) throw new Error("לא נמצא " + spec + " בתוך " + name);
                 return pkLoad(name, f);
               }
-              return pkgRequire(spec);
+              return pkgRequire(spec, name);
             };
             new Function("module", "exports", "require", "process", "global", "__filename", "__dirname", "React", pkCompile(files[file], file) + "\n//# sourceURL=" + name + "/" + file)(
-              module, module.exports, localReq, proc, self, "/" + file, "/" + dir, React);
+              module, module.exports, localReq, nodeKit.process, self, "/" + file, "/" + dir, React);
           }
+          module.loaded = true;
         } catch (e) {
           delete pkCache[key];
-          if (!e.__module) e.__module = name;
+          if (e instanceof ReferenceError && /\b(window|document|HTMLElement|navigator)\b/.test(e.message)) {
+            var web = new Error(name + " עובדת רק בתוך דף אינטרנט (היא מחפשת " + /\b(window|document|HTMLElement|navigator)\b/.exec(e.message)[1] + "). אפשר להשתמש בה באפליקציית אינטרנט (HTML) בבית");
+            web.__module = name;
+            throw web;
+          }
+          if (e && typeof e === "object" && !e.__module) { try { e.__module = name; } catch (x) {} }
           throw e;
         }
         return module.exports;
       };
-      function pkgRequire(spec) {
-        spec = String(spec).replace(/^node:/, "");
+      // A file from inside react-native itself ("react-native/Libraries/...").
+      function rnInside(sub) {
+        if (sub === "package.json") return { version: "0.88.2" };
+        var last = sub.split("/").pop().replace(/\.js$/, "");
+        var part = last in RN ? RN[last] : undefined;
+        if (last === "NewAppScreen") part = { Colors: { primary: "#1292B4", white: "#FFF", lighter: "#F3F3F3", light: "#DAE1E7", dark: "#444", darker: "#222", black: "#000" }, Header: function () { return h("Text", { style: { fontSize: 32, fontWeight: "700", textAlign: "center", padding: 32 } }, "Welcome to React Native"); }, LearnMoreLinks: function () { return null; }, ReloadInstructions: function () { return null; }, DebugInstructions: function () { return null; } };
+        if (part === undefined) return Object.assign({ __esModule: true, default: RN }, { version: { major: 0, minor: 88, patch: 0 } }, RN);
+        return Object.assign({ __esModule: true, default: part }, typeof part === "object" ? part : {});
+      }
+      // from: the package that asks. It gets the version of a package it was given.
+      function pkgRequire(spec, from) {
+        spec = String(spec).replace(/^node:/, "").replace(/\/$/, "").replace(/^expo-router\/build\//, "expo-router/");
         if (builtins[spec]) return builtins[spec];
-        if (NODE_ONLY[spec]) throw new Error("החבילה צריכה את " + spec + " של Node, שאין בטלפון");
         var n = pkName(spec);
-        if (!PK[n]) {
-          if (builtins[n]) throw new Error("אין " + spec + " בבית");
-          throw new Error("החבילה " + n + " לא מותקנת. מוסיפים אותה בדף של האפליקציה, ב\"חבילות\"");
-        }
         var sub = spec.slice(n.length + 1);
-        var pj = {};
-        try { pj = JSON.parse(PK[n].files["package.json"] || "{}"); } catch (e) {}
-        var f = sub ? pkEntry(pj, PK[n].files, sub) : PK[n].main || pkEntry(pj, PK[n].files, "");
-        if (!f || PK[n].files[f] === undefined) throw new Error("אין ב-" + n + " קובץ בשם " + (sub || "הראשי"));
-        return pkLoad(n, f);
+        var use = from && PK[from] && PK[from].use;
+        var key = use && use[n] || n;
+        // Its own copy of one of Node's modules goes before Bayit's small one.
+        if (from && !PK[key] && nodeKit.modules[spec]) return nodeKit.modules[spec]();
+        if (!PK[key] && nodeKit.names[n]) {
+          var alias = nodeKit.names[n];
+          if (typeof alias === "string" && PK[alias]) { key = alias; sub = ""; }
+          else return nodeKit.missing(spec);
+        }
+        if (sub && n === "react-native") return builtins[spec] = rnInside(sub);
+        if (sub && n === "expo-router" && !builtins["expo-router"]) return standIn(n);
+        if (sub && n === "expo" && sub === "package.json") return { version: "58.1.4" };
+        if (sub && builtins[n] && !PK[key]) {
+          // lodash/isEqual, zustand's middleware...
+          if (n === "lodash" && typeof builtins.lodash[sub.replace(/\.js$/, "")] === "function") return builtins.lodash[sub.replace(/\.js$/, "")];
+          throw new Error("אין " + spec + " בבית. מתקינים אותה בשם הזה, " + spec + ", ב\"חבילות\"");
+        }
+        if (!PK[key] && AWAY[n]) return builtins[n] = standIn(n);
+        if (!PK[key]) {
+          var miss = new Error("החבילה " + n + " לא מותקנת. מוסיפים אותה בדף של האפליקציה, ב\"חבילות\"");
+          miss.__missing = spec;
+          throw miss;
+        }
+        var f = pkEntry(key, sub);
+        if (!f || PK[key].files[f] === undefined) {
+          var gone = new Error("אין ב-" + n + " קובץ בשם " + (sub || "הראשי"));
+          if (sub) gone.__missing = spec;
+          throw gone;
+        }
+        return pkLoad(key, f);
+      }
+
+      // A project keeps its folders (app.paths, projectFiles.js): an import is
+      // looked for from the file that asks, as it would be on a computer.
+      var PATHS = start.paths && start.paths.files ? start.paths : null;
+      var byPath = {};
+      if (PATHS) Object.keys(PATHS.files).forEach(function (n) { if (n) byPath[PATHS.files[n]] = n; });
+      var PICS = null;
+      var pics = function () { if (!PICS) { PICS = {}; if (modules.pictures) try { PICS = req("pictures") || {}; } catch (e) {} } return PICS; };
+      var ENDS = (function () { var out = []; ["." + start.os, ".native", ""].forEach(function (os) { [".tsx", ".ts", ".jsx", ".js", ".mjs", ".json"].forEach(function (e) { out.push(os + e); }); }); return [""].concat(out); })();
+      function placeOf(p) {
+        p = pkNorm(p);
+        for (var i = 0; i < ENDS.length; i++) if (byPath[p + ENDS[i]]) return { name: byPath[p + ENDS[i]] };
+        for (var j = 1; j < ENDS.length; j++) if (byPath[(p ? p + "/" : "") + "index" + ENDS[j]]) return { name: byPath[(p ? p + "/" : "") + "index" + ENDS[j]] };
+        var pic = pics();
+        if (pic[p]) return { uri: pic[p] };
+        var big = p.replace(/(\.[a-z0-9]+)$/i, "@2x$1"), huge = p.replace(/(\.[a-z0-9]+)$/i, "@3x$1");
+        return pic[big] ? { uri: pic[big] } : pic[huge] ? { uri: pic[huge] } : null;
+      }
+      function inProject(raw, from) {
+        if (!PATHS) return null;
+        if (raw.charAt(0) === ".") {
+          var dir = from.indexOf("/") >= 0 ? from.slice(0, from.lastIndexOf("/")) : "";
+          return placeOf(dir + "/" + raw);
+        }
+        var al = PATHS.aliases || [];
+        for (var i = 0; i < al.length; i++) {
+          if (raw.slice(0, al[i][0].length) !== al[i][0]) continue;
+          var hit = placeOf(al[i][1] + raw.slice(al[i][0].length));
+          if (hit) return hit;
+        }
+        return null;
+      }
+      // SVG kept as text (SvgXml, .svg files): its tags as react-native-svg's parts.
+      var svgSeen = {};
+      function svgRead(xml) {
+        if (svgSeen[xml]) return svgSeen[xml];
+        var top = { kids: [] }, at = [top], vars = {};
+        xml.replace(/<style[^>]*>([\s\S]*?)<\/style>/g, function (all, css) { css.replace(/\.([\w-]+)\s*\{([^}]*)\}/g, function (a, n, body) { vars[n] = body; return a; }); return ""; });
+        xml.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<(style|metadata|title|desc)\b[\s\S]*?<\/\1>/gi, "").replace(/<(\/?)([\w:]+)((?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g, function (all, end, tag, attrs, self_, text) {
+          var now = at[at.length - 1];
+          if (text) { if (text.trim() && now.tag && /text|tspan/i.test(now.tag)) now.kids.push(text.trim()); return ""; }
+          if (end) { if (at.length > 1) at.pop(); return ""; }
+          var p = {};
+          var put = function (k, v) { p[k.replace(/^xlink:/, "").replace(/[-:](\w)/g, function (a, c) { return c.toUpperCase(); })] = v; };
+          attrs.replace(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, function (a, k, v1, v2) {
+            var v = v1 !== undefined ? v1 : v2;
+            if (/^xmlns/.test(k)) return a;
+            if (k === "class") { String(v).split(/\s+/).forEach(function (n) { (vars[n] || "").split(";").forEach(function (d) { var i = d.indexOf(":"); if (i > 0) put(d.slice(0, i).trim(), d.slice(i + 1).trim()); }); }); return a; }
+            if (k === "style") { v.split(";").forEach(function (d) { var i = d.indexOf(":"); if (i > 0) put(d.slice(0, i).trim(), d.slice(i + 1).trim()); }); return a; }
+            put(k, v); return a;
+          });
+          var node = { tag: tag, props: p, kids: [] };
+          now.kids.push(node);
+          if (!self_) at.push(node);
+          return "";
+        });
+        return svgSeen[xml] = top.kids.filter(function (x) { return x.tag && x.tag.toLowerCase() === "svg"; })[0] || null;
+      }
+      function SvgXml(p) {
+        var s = typeof p.xml === "string" ? svgRead(p.xml) : null;
+        if (!s) return null;
+        var fill = p.fill, color = p.color;
+        var draw = function (n, i) {
+          if (typeof n === "string") return n;
+          var P = SVG[n.tag.charAt(0).toUpperCase() + n.tag.slice(1)];
+          if (!P) return null;
+          var q = Object.assign({ key: i }, n.props);
+          ["fill", "stroke"].forEach(function (k) { if (q[k] === "currentColor") q[k] = color || "#000"; });
+          return h.apply(null, [P, q].concat(n.kids.map(draw)));
+        };
+        var q = Object.assign({}, s.props, p, { xml: undefined });
+        if (!q.viewBox && s.props.width) q.viewBox = "0 0 " + parseFloat(s.props.width) + " " + parseFloat(s.props.height);
+        if (fill === undefined) delete q.fill; 
+        return h.apply(null, [SVG.default || SVG.Svg, q].concat(s.kids.map(draw)));
+      }
+      SVG.SvgXml = SVG.SvgXml || SvgXml;
+      // import Logo from "./logo.svg": a part to draw (<Logo width={40} />), and a picture's source too.
+      var svgs = {};
+      function svgPart(uri) {
+        if (svgs[uri]) return svgs[uri];
+        var part = svgs[uri] = function (p) { return h(SvgXml, Object.assign({}, p, { xml: atobText(uri) })); };
+        part.uri = uri;
+        return part;
+      }
+      function atobText(uri) {
+        var i = uri.indexOf(","), body = uri.slice(i + 1);
+        if (!/;base64/.test(uri.slice(0, i))) return decodeURIComponent(body);
+        var bin = atob(body), out = new Uint8Array(bin.length);
+        for (var k = 0; k < bin.length; k++) out[k] = bin.charCodeAt(k);
+        return new TextDecoder().decode(out);
+      }
+      function reqFrom(from) {
+        return function (raw) {
+          raw = String(raw).replace(/^expo-router\/build\//, "expo-router/");
+          // A package of that name goes before an alias that takes everything.
+          if (raw.charAt(0) !== "." && (builtins[raw] || PK[pkName(raw)])) return req(raw);
+          var hit = inProject(raw, from);
+          if (hit) return hit.name ? req("./" + hit.name) : /^data:image\/svg/.test(hit.uri) ? svgPart(hit.uri) : { uri: hit.uri };
+          if (PATHS && (raw.charAt(0) === "." || /^[@~]\//.test(raw))) {
+            var miss = new Error("לא נמצא " + raw + (from ? " (מתוך " + from + ")" : ""));
+            if (/\.(png|jpe?g|gif|webp|svg|ttf|otf|woff2?|mp3|wav|m4a|mp4|css)$/i.test(raw)) return { uri: "" }; // too big to come along, or not used here
+            throw miss;
+          }
+          return req(raw);
+        };
       }
 
       function req(name) {
         var raw = String(name);
         if (builtins[raw]) return builtins[raw];
-        if (raw.charAt(0) !== "." && (PK[pkName(raw)] || /\//.test(raw) && raw.charAt(0) !== "." )) {
-          if (PK[pkName(raw)] || !modules[raw]) return pkgRequire(raw);
-        }
+        if (raw.charAt(0) !== "." && (PK[pkName(raw)] || (AWAY[pkName(raw)] && !modules[raw]) || (!modules[raw] && (/[\/:]/.test(raw) || nodeKit.names[raw])))) return pkgRequire(raw, null);
         name = raw.replace(/^\.\//, "").replace(/\.(jsx|tsx|js|ts)$/, "");
         if (builtins[name]) return builtins[name];
         if (loaded[name]) return loaded[name].exports;
         var m = modules[name];
-        if (!m) throw new Error('אין מודול בשם "' + name + '". אם זו חבילה מ-npm, מוסיפים אותה בדף של האפליקציה, ב"חבילות"');
+        if (!m) {
+          var none = new Error('אין מודול בשם "' + name + '". אם זו חבילה מ-npm, מוסיפים אותה בדף של האפליקציה, ב"חבילות"');
+          if (raw.charAt(0) !== ".") none.__missing = raw;
+          throw none;
+        }
         var module = { exports: {} };
         loaded[name] = module;
         try {
           var lang = m.lang || "js";
-          if (lang === "jsx") module.exports = runModule(m.code, api, req);
-          else if (lang === "js") new Function("api", "module", "exports", "require", '"use strict";\n' + m.code)(api, module, module.exports, req);
+          var mine = PATHS && PATHS.files[name] !== undefined ? reqFrom(PATHS.files[name]) : req;
+          if (lang === "jsx") module.exports = runModule(m.code, api, mine, module);
+          else if (lang === "js") new Function("api", "module", "exports", "require", "process", '"use strict";\n' + m.code)(api, module, module.exports, mine, appProcess);
           else {
             if (!LANGS[lang] && self.__installLang) self.__installLang(lang);
-            var out = LANGS[lang].run(m.code, api, req, true, start.modules || []);
+            var out = LANGS[lang].run(m.code, api, mine, true, start.modules || []);
             if (out !== undefined) module.exports = out;
           }
         } catch (e) {
@@ -1344,14 +1648,26 @@ const JSX = String.raw`
 
       // ---- the app's code: it exports (or defines) App ----
       var App;
-      try {
-        var mainExports = runModule(start.code, api, req);
+      var uiApp = null; // an app in Python, Lua or Ruby (uiKit.js)
+      if (start.lang && start.lang !== "jsx") {
+        try {
+          if (self.__installLang) { self.__installLang("ui"); if (!(start.lang === "python" && start.extras && start.extras.python)) self.__installLang(start.lang); }
+          uiApp = App = self.__uiKit({ React: React, rn: RN, api: api, db: appDb, start: start, require: req, report: report, lang: start.lang, code: start.code, modules: start.modules || [], extras: start.extras || {},
+            busy: function (ms) { post({ type: "busy", ms: ms }); } });
+          start.extras = null; // big, and used
+        } catch (e) { report(e, "start"); }
+      } else try {
+        var mainExports = runModule(start.code, api, PATHS && PATHS.files[""] !== undefined ? reqFrom(PATHS.files[""]) : req);
         App = typeof mainExports === "function" ? mainExports
           : mainExports && (mainExports.default || mainExports.App);
+        // AppRegistry.registerComponent("name", () => App), as in a project's index.js.
+        if (typeof App !== "function" && kit.registered()) App = kit.registered();
+        // A class, memo() or forwardRef() as the app itself.
+        if (App && typeof App === "object" && App.$$typeof) { var Made = App; App = function App() { return h(Made, null); }; }
         if (typeof App !== "function") throw new Error("הקוד צריך export default function App() { ... }");
       } catch (e) {
         report(e, "start");
-        return { api: api, event: function () {}, data: function () {}, stop: function () {} };
+        return { api: api, event: function () {}, data: function () {}, env: function () {}, liveDone: function () {}, stop: function () {} };
       }
       function render() {
         R.updateContainer(React.createElement(App, null), root, null, null);
@@ -1360,7 +1676,10 @@ const JSX = String.raw`
 
       return {
         api: api,
-        back: navBack,
+        back: function () { return kit.back() || (router && router.__back()) || (uiApp && uiApp.back()) || navBack(); },
+        env: kit.env,
+        // The app drew what moved: more can come.
+        liveDone: function () { liveOut = Math.max(0, liveOut - 1); sendLive(); },
         event: function (handlerId, args) {
           var inst = instances[handlerId.slice(0, handlerId.indexOf(":"))];
           eventAt = Date.now();
@@ -1376,7 +1695,8 @@ const JSX = String.raw`
             // shape React Native code expects (e.nativeEvent.locationX).
             var a = (args || []).map(function (x) {
               if (isMod || !x || typeof x !== "object" || Array.isArray(x) || /^on(Stroke|Move|Drop)$/.test(prop)) return x;
-              var ne = /^on(Layout)$/.test(prop) ? { layout: x } : /^onScroll$/.test(prop) ? { contentOffset: x } : x;
+              var ne = /^on(Layout)$/.test(prop) ? { layout: x } : /^onScroll|^onMomentumScroll/.test(prop) ? { contentOffset: { x: x.x || 0, y: x.y || 0 }, contentSize: x.content, layoutMeasurement: x.size } : /^onContentSizeChange$/.test(prop) ? null : x;
+              if (ne === null) return x;
               return Object.assign(fakeEvent({ nativeEvent: ne }), x);
             });
             var r = fn.apply(null, a);
@@ -1391,10 +1711,11 @@ const JSX = String.raw`
           if (nextData) data = nextData;
           if (nextStore) appStore = Object.assign({}, nextStore);
           dataListeners.concat(storeListeners).forEach(function (f) { f(); });
+          if (uiApp) uiApp.changed();
         },
         // The app lost its copy of the tree: send all of it again.
         resync: function () { post({ type: "tree", tree: serialize(true), patch: false }); },
-        stop: function () { R.updateContainer(null, root, null, null); },
+        stop: function () { kit.stop(); R.updateContainer(null, root, null, null); },
       };
     },
   };
@@ -1474,6 +1795,18 @@ const SQL = String.raw`
 })();
 `;
 
+// Ruby runs whole apps (uiKit.js) and is downloaded for them, so there is
+// nothing here that could check a file of it: a mistake shows when the app opens.
+const RUBY = String.raw`
+self.__sandboxLangs.ruby = {
+  check: function () {},
+  run: function () { throw new Error("קוד Ruby עובד באפליקציות Ruby (עם def view), לא בסקריפטים"); },
+};
+`;
+
+// Web apps: their pages and styles have nothing to check, and run as a page.
+const PAGE_PART = (lang) => `self.__sandboxLangs.${lang} = { check: function () {}, run: function (code) { return code; } };`;
+
 // Not a language: the code editor's "format" button, run with Prettier.
 // format(code, lang) resolves with the tidied code.
 const PRETTIER = String.raw`
@@ -1492,5 +1825,5 @@ const PRETTIER = String.raw`
 })();
 `;
 
-export const LANG_ADAPTERS = { ts: TS, lua: LUA, python: PYTHON, jsx: JSX, sql: SQL, prettier: PRETTIER };
+export const LANG_ADAPTERS = { ts: TS, lua: LUA, python: PYTHON, ruby: RUBY, html: PAGE_PART("html"), css: PAGE_PART("css"), jsx: JSX, sql: SQL, prettier: PRETTIER };
 export const EXTRA_LANGS = Object.keys(LANG_ADAPTERS);

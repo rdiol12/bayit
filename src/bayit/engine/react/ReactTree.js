@@ -19,6 +19,8 @@ import {
   TouchableOpacity,
   Button,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  RefreshControl,
   Text as RNText,
 } from "react-native";
 import Text from "../../../shared/i18n/Text";
@@ -35,6 +37,7 @@ import { StatusBar } from "expo-status-bar";
 import { edgeColors, isDark } from "./edgeColors.js";
 import { nativeHostView } from "../native/hostView.js";
 import { scrollProps } from "./scrollStyle.js";
+import { iconName } from "./iconNames.js";
 import { AppBottomSheet, AppDatePicker, AppSwipeRow, AppStackHost, AppStackScreen, AppDrawPad, AppTouchArea, AppFollow, AppSwipeArea, GestureRefsContext } from "./AppParts.js";
 
 const SVG_PARTS = { Svg, Path, Circle, Rect, Line, Polyline, Polygon, G, Ellipse };
@@ -51,6 +54,34 @@ const ENTERING = {
 
 const NetContext = React.createContext(false);
 const DirContext = React.createContext("ltr");
+// What a ref in the app's code reaches (viewRefs.js), and values that move
+// without the whole screen being drawn again (liveParts below).
+const PartsContext = React.createContext({ views: null, live: null });
+const PermissionsContext = React.createContext(null);
+
+/**
+ * Props that changed on their own since the last whole tree (animations):
+ * take(list) sets them, and only those parts are drawn again. A new tree has
+ * them in it already, so it starts empty: clear().
+ */
+export function liveParts() {
+  const now = new Map();
+  const heard = new Map();
+  return {
+    take(list) {
+      for (const [id, props] of list || []) {
+        now.set(id, { ...(now.get(id) || {}), ...props });
+        heard.get(id)?.();
+      }
+    },
+    clear: () => now.clear(),
+    get: (id) => now.get(id),
+    hear(id, f) {
+      heard.set(id, f);
+      return () => heard.get(id) === f && heard.delete(id);
+    },
+  };
+}
 
 // Only pictures already on the phone, or inside the code: no network.
 // Pictures from the internet only for apps the user allowed it.
@@ -75,7 +106,17 @@ const touch = (e) => {
     lx = n.clientX - box.left;
     ly = n.clientY - box.top;
   }
-  return [{ locationX: num(lx), locationY: num(ly), pageX: num(n.pageX), pageY: num(n.pageY) }];
+  const at = { locationX: num(lx), locationY: num(ly), pageX: num(n.pageX), pageY: num(n.pageY) };
+  // More than one finger: where each of them is.
+  const all = ne.touches && ne.touches.length > 1 ? Array.from(ne.touches).slice(0, 5) : null;
+  if (all) at.touches = all.map((f) => ({ pageX: num(f.pageX), pageY: num(f.pageY), locationX: num(f.locationX), locationY: num(f.locationY), identifier: f.identifier }));
+  return [at];
+};
+const scrolled = (e) => {
+  const ne = e?.nativeEvent || {};
+  const o = ne.contentOffset || {};
+  const box = (b) => ({ width: b?.width || 0, height: b?.height || 0 });
+  return [{ x: o.x || 0, y: o.y || 0, content: box(ne.contentSize), size: box(ne.layoutMeasurement) }];
 };
 const EVENT_ARGS = {
   onPress: touch,
@@ -84,15 +125,25 @@ const EVENT_ARGS = {
   onLongPress: touch,
   onTouchStart: touch,
   onTouchMove: touch,
-  onTouchEnd: touch,
+  // The fingers still down come with it: with one left, a pinch isn't over.
+  onTouchEnd: (e) => {
+    const [at] = touch(e);
+    const left = e?.nativeEvent?.touches?.length || 0;
+    return [left && !at.touches ? { ...at, touches: Array.from(e.nativeEvent.touches).slice(0, 5).map((f) => ({ pageX: f.pageX || 0, pageY: f.pageY || 0 })) } : at];
+  },
+  onTouchCancel: touch,
   onLayout: (e) => {
     const l = e?.nativeEvent?.layout || {};
     return [{ x: l.x || 0, y: l.y || 0, width: l.width || 0, height: l.height || 0 }];
   },
-  onScroll: (e) => {
-    const o = e?.nativeEvent?.contentOffset || {};
-    return [{ x: o.x || 0, y: o.y || 0 }];
-  },
+  onScroll: scrolled,
+  onScrollBeginDrag: scrolled,
+  onScrollEndDrag: scrolled,
+  onMomentumScrollBegin: scrolled,
+  onMomentumScrollEnd: scrolled,
+  onContentSizeChange: (w, h) => (typeof w === "number" ? [w, h] : [{ contentSize: { width: w?.nativeEvent?.contentSize?.width || 0, height: w?.nativeEvent?.contentSize?.height || 0 } }]),
+  onKeyPress: (e) => [{ key: String(e?.nativeEvent?.key ?? "") }],
+  onSelectionChange: (e) => [{ selection: toPlain(e?.nativeEvent?.selection) ?? null }],
   onChangeText: (text) => [String(text)],
   onChange: (v) => [toPlain(v?.nativeEvent ?? v) ?? null],
   onAction: (key) => [String(key)],
@@ -120,7 +171,7 @@ function eventProps(node, send) {
 
 // A text field keeps its own text while typing, so the round trip to the
 // sandbox never moves the cursor; it takes the app's value when it changes.
-function MiniTextInput({ node, send }) {
+function MiniTextInput({ node, send, partRef }) {
   const { value, ...rest } = node.props;
   const [text, setText] = useState(value ?? rest.defaultValue ?? "");
   const last = useRef(value);
@@ -147,6 +198,7 @@ function MiniTextInput({ node, send }) {
     <TextInput
       {...rest}
       {...events}
+      ref={partRef}
       value={String(text)}
       onChangeText={(v) => {
         setText(v);
@@ -221,9 +273,106 @@ function nativeElement(node, send, key) {
   return React.createElement(Comp, { key, ...props, ...events }, ...(kids.length ? kids : __text !== undefined ? [__text] : []));
 }
 
+const CAMERA = {
+  load() {
+    try {
+      return require("expo-camera").CameraView;
+    } catch {
+      return null;
+    }
+  },
+};
+// The camera on the app's screen: only once the user allowed this app the camera.
+function MiniCamera({ node, send, partRef }) {
+  const allowed = React.useContext(PermissionsContext)?.camera === true;
+  const { barcodeScannerSettings, ...props } = node.props || {};
+  const Camera = allowed ? CAMERA.load() : null;
+  const on = (name, pick) => ((node.events || []).includes(name) ? (e) => send({ type: "event", h: `${node.id}:${name}`, args: [pick(e)] }) : undefined);
+  const last = useRef({ data: null, at: 0 });
+  if (!Camera) return <View style={[{ backgroundColor: "#000" }, props.style]}>{renderChildren(node.children, send)}</View>;
+  const scanned = on("onBarcodeScanned", (e) => e);
+  return (
+    <View style={props.style}>
+      <Camera
+        {...props}
+        style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
+        ref={partRef}
+        barcodeScannerSettings={barcodeScannerSettings}
+        onCameraReady={on("onCameraReady", () => null)}
+        onMountError={on("onMountError", (e) => ({ message: String(e?.message || "") }))}
+        onBarcodeScanned={
+          scanned
+            ? (e) => {
+                // The same code is seen many times a second: told once a second.
+                const now = Date.now();
+                if (last.current.data === e?.data && now - last.current.at < 1000) return;
+                last.current = { data: e?.data, at: now };
+                scanned({ data: String(e?.data ?? ""), type: String(e?.type ?? ""), bounds: toPlain(e?.bounds) ?? null, cornerPoints: toPlain(e?.cornerPoints) ?? [] });
+              }
+            : undefined
+        }
+      />
+      {renderChildren(node.children, send)}
+    </View>
+  );
+}
+
+function MiniPicker({ node, send }) {
+  const { items = [], index = 0, enabled, style, itemStyle } = node.props || {};
+  let Picker = null;
+  try {
+    Picker = require("@react-native-picker/picker").Picker;
+  } catch {}
+  if (!Picker) return null;
+  return (
+    <Picker selectedValue={String(index)} enabled={enabled !== false} style={style} itemStyle={itemStyle} onValueChange={(v) => send({ type: "event", h: `${node.id}:onAction`, args: [String(v)] })}>
+      {items.map((x, i) => (
+        <Picker.Item key={i} label={String(x?.label ?? "")} value={String(i)} color={x?.color} />
+      ))}
+    </Picker>
+  );
+}
+
+// A blurred or glass background, as this build has it; a plain see-through one otherwise.
+function MiniGlass({ kind, props, children }) {
+  const style = [{ overflow: "hidden" }, props.style];
+  try {
+    if (kind === "Blur") {
+      const { BlurView } = require("expo-blur");
+      return <BlurView intensity={Number(props.intensity ?? 50)} tint={props.tint} style={style}>{children}</BlurView>;
+    }
+    const { GlassView, isLiquidGlassAvailable } = require("expo-glass-effect");
+    if (isLiquidGlassAvailable()) return <GlassView glassEffectStyle={props.glassEffectStyle || "regular"} tintColor={props.tintColor} isInteractive={!!props.isInteractive} style={style}>{children}</GlassView>;
+  } catch {}
+  return <View style={[{ backgroundColor: "rgba(255,255,255,0.6)" }, ...style]}>{children}</View>;
+}
+
+const hasIcon = (name) => Object.prototype.hasOwnProperty.call(Ionicons.glyphMap || {}, name);
+
+// A part a ref points at, or one that moves by itself (an animation).
+export const MiniNode = React.memo(function MiniNode({ node, send, inText = false }) {
+  return node.ref ? <LiveNode node={node} send={send} inText={inText} /> : <PlainNode node={node} send={send} inText={inText} />;
+});
+
+function LiveNode({ node, send, inText }) {
+  const { views, live } = React.useContext(PartsContext);
+  const [, draw] = useState(0);
+  useEffect(() => live?.hear(node.id, () => draw((n) => n + 1)), [live, node.id]);
+  const partRef = React.useCallback(
+    (v) => {
+      if (!views) return;
+      if (v) views.set(node.id, v);
+      else views.delete(node.id);
+    },
+    [views, node.id],
+  );
+  const now = live?.get(node.id);
+  return <PlainNode node={now ? { ...node, props: { ...node.props, ...now } } : node} send={send} inText={inText} partRef={partRef} />;
+}
+
 // Drawn again only when its own node changed: the tree keeps the same
 // objects for the parts a change didn't touch (see treePatch.js).
-export const MiniNode = React.memo(function MiniNode({ node, send, inText = false }) {
+const PlainNode = React.memo(function PlainNode({ node, send, inText = false, partRef }) {
   const allowNet = React.useContext(NetContext);
   const dir = React.useContext(DirContext);
   // On the phone, text starts at the right in a right-to-left app; the web
@@ -259,37 +408,53 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
   switch (node.type) {
     case "Text":
       return inText ? (
-        <RNText {...props} {...events}>
+        <RNText {...props} {...events} ref={partRef}>
           {node.children ? renderChildren(node.children, send, true) : __text}
         </RNText>
       ) : (
-        <Text {...props} style={webRtlText(props.style)} {...events}>
+        <Text {...props} style={webRtlText(props.style)} {...events} ref={partRef}>
           {node.children ? renderChildren(node.children, send, true) : __text}
         </Text>
       );
     case "Image": {
       const uri = safeImageUri(props.source?.uri ?? props.src, allowNet);
-      return uri ? <Image {...props} {...events} source={{ uri }} /> : <View style={props.style} />;
+      return uri ? <Image {...props} {...events} source={{ uri }} ref={partRef} /> : <View style={props.style} />;
     }
-    case "ScrollView":
+    case "ScrollView": {
+      const { refreshing, refreshTint, ...rest } = props;
+      const { onRefresh, ...on } = events;
       return (
-        <ScrollView {...scrollProps(props)} {...events}>
+        <ScrollView {...scrollProps(rest)} {...on} ref={partRef} refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={refreshTint} /> : undefined}>
           {renderChildren(node.children, send)}
         </ScrollView>
       );
+    }
+    case "KeyboardAvoidingView":
+      return (
+        <KeyboardAvoidingView {...props} {...events} behavior={props.behavior || (Platform.OS === "ios" ? "padding" : undefined)} ref={partRef}>
+          {renderChildren(node.children, send)}
+        </KeyboardAvoidingView>
+      );
+    case "Camera":
+      return <MiniCamera node={node} send={send} partRef={partRef} />;
+    case "Picker":
+      return <MiniPicker node={node} send={send} />;
+    case "Blur":
+    case "Glass":
+      return <MiniGlass kind={node.type} props={props}>{renderChildren(node.children, send)}</MiniGlass>;
     case "TextInput":
-      return <MiniTextInput node={node} send={send} />;
+      return <MiniTextInput node={node} send={send} partRef={partRef} />;
     case "Switch":
       return <Switch {...props} {...events} />;
     case "Pressable":
       return (
-        <Pressable {...props} {...events}>
+        <Pressable {...props} {...events} ref={partRef}>
           {renderChildren(node.children, send)}
         </Pressable>
       );
     case "TouchableOpacity":
       return (
-        <TouchableOpacity {...props} {...events}>
+        <TouchableOpacity {...props} {...events} ref={partRef}>
           {renderChildren(node.children, send)}
         </TouchableOpacity>
       );
@@ -298,7 +463,7 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
     case "ActivityIndicator":
       return <ActivityIndicator {...props} />;
     case "Icon":
-      return <Ionicons name={String(props.name || "ellipse")} size={Number(props.size) || 22} color={props.color} style={props.style} {...events} />;
+      return <Ionicons name={iconName(props.name, props.family, hasIcon)} size={Number(props.size) || 22} color={props.color} style={props.style} {...events} />;
     case "LinearGradient":
       return (
         <LinearGradient
@@ -402,6 +567,7 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
         <Animated.View
           {...rest}
           {...events}
+          ref={partRef}
           entering={ENTERING[entering] ? ENTERING[entering]() : undefined}
           exiting={entering ? FadeOut.duration(150) : undefined}
           layout={layout ? LinearTransition : undefined}
@@ -425,9 +591,9 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
           </Part>
         );
       }
-      // View, SafeAreaView, KeyboardAvoidingView.
+      // View, SafeAreaView.
       return (
-        <View {...props} {...events}>
+        <View {...props} {...events} ref={partRef}>
           {renderChildren(node.children, send)}
         </View>
       );
@@ -439,8 +605,12 @@ export const MiniNode = React.memo(function MiniNode({ node, send, inText = fals
  * gets real right-to-left layout, like any Hebrew app: rows start at the
  * right and the back arrow points right.
  */
-export default function ReactTree({ tree, send, allowNet = false, rtl = false, gestureRefs = null }) {
+export default function ReactTree({ tree, send, allowNet = false, rtl = false, gestureRefs = null, permissions = null, parts = null }) {
+  const own = useRef(null);
+  const reach = parts || (own.current = own.current || { views: null, live: null });
   return (
+    <PartsContext.Provider value={reach}>
+    <PermissionsContext.Provider value={permissions}>
     <NetContext.Provider value={allowNet}>
       <DirContext.Provider value={rtl ? "rtl" : "ltr"}>
         <GestureRefsContext.Provider value={gestureRefs}>
@@ -448,5 +618,7 @@ export default function ReactTree({ tree, send, allowNet = false, rtl = false, g
         </GestureRefsContext.Provider>
       </DirContext.Provider>
     </NetContext.Provider>
+    </PermissionsContext.Provider>
+    </PartsContext.Provider>
   );
 }

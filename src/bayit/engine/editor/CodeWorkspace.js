@@ -24,8 +24,8 @@ import CodeSurface from "./CodeSurface.js";
 const WRITE_AFTER = 700;
 const CHECK_AFTER = 500;
 const FORMATTABLE = new Set(["js", "ts", "jsx"]);
-const ICONS = { js: "logo-javascript", ts: "code-slash", jsx: "logo-react", python: "logo-python", lua: "moon-outline", html: "logo-html5", json: "settings-outline" };
-const ICON_COLORS = { js: "#E5C07B", ts: "#61AFEF", jsx: "#56B6C2", python: "#98C379", lua: "#C678DD", html: "#E06C75", json: "#D19A66" };
+const ICONS = { js: "logo-javascript", ts: "code-slash", jsx: "logo-react", python: "logo-python", lua: "moon-outline", ruby: "diamond-outline", css: "logo-css3", html: "logo-html5", json: "settings-outline" };
+const ICON_COLORS = { js: "#E5C07B", ts: "#61AFEF", jsx: "#56B6C2", python: "#98C379", lua: "#C678DD", ruby: "#E06C75", css: "#61AFEF", html: "#E06C75", json: "#D19A66" };
 const KIND = { function: ["ƒ", "#61AFEF"], class: ["C", "#E5C07B"], const: ["=", "#D19A66"] };
 
 const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);

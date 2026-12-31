@@ -8,9 +8,11 @@
  * values, values kept in the mini app's store, and the app's actions.
  */
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { View, Platform, Dimensions, Alert, TouchableOpacity, StyleSheet } from "react-native";
+import { View, Platform, Dimensions, Alert, AppState, Keyboard, TouchableOpacity, StyleSheet } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { loadAppPackages } from "../appPackages.js";
+import { neededBy, extrasFor, offerFor, awayFrom } from "../appInstall.js";
+import { InstallScreen, InstallOffer } from "../InstallNeeds.js";
 import { describeNative } from "../native/nativeBridge.js";
 
 // What the native packages of this build have (read once).
@@ -26,7 +28,9 @@ import { useScriptHost } from "../scripts/ScriptHost.js";
 import { explainError } from "../explainError.js";
 import { handleAppRequest } from "../appRequests.js";
 import { askNotificationsText } from "../appNotifications.js";
-import ReactTree from "../react/ReactTree.js";
+import ReactTree, { liveParts } from "../react/ReactTree.js";
+import { viewRefs } from "../react/viewRefs.js";
+import { APP_PERMISSIONS, filesDirOf, releasePhone } from "../phoneKit.js";
 import { EdgeContext, edgeColors } from "../react/edgeColors.js";
 import { loadAppDb, saveAppDb, usesAppDb } from "../appDb.js";
 import { t, isRTL } from "../../../shared/i18n";
@@ -78,6 +82,14 @@ const dataKeyOf = (engine) => {
   return d ? [d.month.key, d.month.shiftCount, d.month.hours, d.month.net, d.today.hours, d.shift.running, d.job.id].join("|") : "";
 };
 
+const localeOf = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale || null;
+  } catch {
+    return null;
+  }
+};
+
 // The React apps on screen, for the phone's "back" (edge swipe, Android's button).
 const backHandlers = new Set();
 let backSeq = 0;
@@ -93,13 +105,20 @@ export async function appBack() {
  * the screen draws from (useData() gives it), and `builtIn`, so changes
  * they ask for are confirmed the way the salary app always asked.
  */
-export function ReactAppBlock({ code, height, engine, data: screenData = null, builtIn = false, onAction = null, gestureRefs = null }) {
+export function ReactAppBlock({ code, height, lang = "jsx", engine, data: screenData = null, builtIn = false, onAction = null, gestureRefs = null }) {
   const host = useScriptHost();
   const mini = engine?.miniApp || null;
   const [tree, setTree] = useState(null);
   const [error, setError] = useState(null);
   const [restarts, setRestarts] = useState(0);
+  // What it needs from outside and isn't on this phone: a screen that offers it.
+  const [needs, setNeeds] = useState(null);
+  const openAnyway = useRef(false);
+  const installProblem = useRef(null);
   const backWaiting = useRef(new Map());
+  // The real parts behind the app's refs, and the ones that move by themselves.
+  const parts = useRef(null);
+  if (!parts.current) parts.current = { views: viewRefs(), live: liveParts() };
   const session = useRef(null);
   const engineRef = useRef(engine);
   engineRef.current = engine;
@@ -204,6 +223,12 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
       t("לאפשר ל-{0} לקרוא ישירות לקוד של הטלפון (פנס, מסך, חיישנים ועוד)? תנו את זה רק לאפליקציות שאתם סומכים עליהן. אפשר לבטל בכל רגע ב\"האפליקציות שלי\".", name),
     );
   };
+  // Place, camera, microphone and the like: each for this app by itself.
+  const allow = (what) => {
+    const p = APP_PERMISSIONS[what];
+    const name = engineRef.current?.miniApp?.name;
+    return p ? askOnce(what, t(p.label), `${t(p.ask, name)}\n${t("אפשר לבטל בכל רגע ב\"האפליקציות שלי\".")}`) : Promise.resolve(false);
+  };
   // Notifications with the app's own name and picture: on only when the
   // user allowed them for this app (asked the first time).
   const notifyApp = async () => {
@@ -249,6 +274,9 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
         appId: engineRef.current?.miniApp?.id,
         allowInternet,
         allowNative,
+        allow,
+        allowed: (what) => (asking.current[what]?.ok ? true : engineRef.current?.miniApp?.permissions?.[what] ?? null),
+        views: parts.current.views,
         notifyApp,
         notificationsOn,
         onNativeEvent,
@@ -271,23 +299,32 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
     if (!host?.session) return undefined;
     setError(null);
     setTree(null);
+    setNeeds(null);
     const store = mini?.getStore?.() || {};
     sentStore.current = JSON.stringify(store);
     const appId = mini?.id || null;
     const wantsDb = !!appId && usesAppDb(code, mini?.modules);
     let s = null;
     let gone = false;
-    const begin = (db, packages) => {
+    const begin = (db, packages, extras) => {
       if (gone) return;
       s = host.session(
         {
           code: String(code || ""),
+          lang,
+          paths: record?.paths || undefined,
+          away: record ? awayFrom(record) : undefined,
+          extras: extras || undefined,
           modules: mini?.modules || [],
           // Read now, not when the effect ran: values that changed while
           // the app's files were read (the shifts, at launch) must be in it.
           data: screenDataRef.current || (engineRef.current ? scriptDataOf(engineRef.current) : {}),
           appStore: store,
           os: Platform.OS,
+          osVersion: Platform.Version,
+          appName: mini?.name || "",
+          filesDir: filesDirOf(appId),
+          locale: localeOf(),
           window: Dimensions.get("window"),
           scheme: getThemeName?.() === "light" ? "light" : "dark",
           rtl: isRTL(),
@@ -301,6 +338,7 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
             // Only what changed arrives; the rest stays the same objects.
             const next = applyTree(known.current, msg.tree, msg.patch === true);
             if (!next) return s?.send({ type: "resync" });
+            parts.current.live.clear();
             const p = perf.current.pending;
             if (p && !p.tree) {
               p.tree = true;
@@ -309,6 +347,9 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
             }
             setTree(next);
             setError((e) => (e?.where === "start" || e?.fatal ? e : null));
+          } else if (msg.type === "live") {
+            parts.current.live.take(msg.list);
+            s?.send({ type: "liveDone" });
           } else if (msg.type === "actions") runActions(msg.actions);
           else if (msg.type === "request") answer(msg);
           else if (msg.type === "store") {
@@ -328,18 +369,44 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
     };
     // An app with a database opens it first (it is read from its file),
     // and its npm packages are read too.
-    Promise.all([
-      wantsDb ? loadAppDb(appId).catch(() => null) : null,
-      appId ? loadAppPackages(appId).catch(() => ({})) : {},
-    ]).then(([db, packages]) => begin(db, packages));
+    // An app that came without its packages (shared, from a backup) says so first.
+    const record = mini?.record;
+    const ready = record ? neededBy(record, lang, { used: true }).catch(() => []) : Promise.resolve([]);
+    ready.then((list) => {
+      if (gone) return undefined;
+      if (list.length && !openAnyway.current) return setNeeds(list);
+      return Promise.all([
+        wantsDb ? loadAppDb(appId).catch(() => null) : null,
+        appId ? loadAppPackages(appId).catch(() => ({})) : {},
+        record ? extrasFor(record, lang).catch(() => null) : null,
+      ]).then(([db, packages, extras]) => begin(db, packages, extras));
+    });
     return () => {
       gone = true;
       s?.stop();
       session.current = null;
       // Native objects the app still holds (see engine/native/runtime.js).
       if (appId) require("../native/runtime.js").releaseApp(appId);
+      releasePhone(appId);
     };
-  }, [host, code, modulesKey, mini?.packagesAt, restarts]);
+  }, [host, code, lang, modulesKey, mini?.packagesAt, restarts]);
+
+  // What changes on the phone while the app is open: the window's size, the
+  // keyboard, and leaving Bayit and coming back.
+  useEffect(() => {
+    const tell = (m) => session.current?.send({ type: "env", ...m });
+    const key = (e) => {
+      const c = e?.endCoordinates;
+      return tell({ keyboard: c && c.height > 0 ? { height: c.height, width: c.width, screenX: c.screenX, screenY: c.screenY } : null });
+    };
+    const subs = [
+      Dimensions.addEventListener("change", ({ window }) => tell({ window })),
+      AppState.addEventListener("change", (appState) => tell({ appState })),
+      Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", key),
+      Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => tell({ keyboard: null })),
+    ];
+    return () => subs.forEach((x) => x?.remove?.());
+  }, []);
 
   // The phone's "back": the app goes one screen back if it can (see appBack).
   const miniIdRef = useRef(null);
@@ -423,9 +490,22 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
       })()
     : null;
 
+  const offer = error?.missing && mini?.record ? offerFor(error.missing) : null;
+  const installed = (patch, problem = null) => {
+    installProblem.current = problem;
+    setError(null);
+    setNeeds(null);
+    engineRef.current?.miniApp?.update?.(patch);
+    setRestarts((n) => n + 1);
+  };
+
   return (
     <View style={fill ? { flex: 1, minHeight: 300 } : { height: Number(height) }}>
-      {tree ? <ReactTree tree={tree} send={send} allowNet={mini?.permissions?.internet === true} rtl={isRTL()} gestureRefs={gestureRefs} /> : null}
+      {tree ? <ReactTree tree={tree} send={send} allowNet={mini?.permissions?.internet === true} rtl={isRTL()} gestureRefs={gestureRefs} permissions={mini?.permissions || null} parts={parts.current} /> : null}
+      {needs ? <InstallScreen app={mini.record} lang={lang} needs={needs} before={installProblem.current} onDone={installed} onSkip={() => {
+        openAnyway.current = true;
+        setRestarts((n) => n + 1);
+      }} /> : null}
       {error?.fatal ? (
         // The app stopped: a screen of its own with a way to start again, not a line of red text.
         <View style={[StyleSheet.absoluteFill, { backgroundColor: T.bg, alignItems: "center", justifyContent: "center", padding: 28, gap: 14 }]}>
@@ -451,6 +531,7 @@ export function ReactAppBlock({ code, height, engine, data: screenData = null, b
           <Text style={flip({ color: T.red, fontSize: 13, textAlign: "right" })} selectable>
             {errorText}
           </Text>
+          {offer ? <InstallOffer key={error.missing} app={mini.record} offer={offer} onDone={installed} /> : null}
         </TouchableOpacity>
       ) : null}
     </View>

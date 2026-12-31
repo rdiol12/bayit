@@ -12,6 +12,9 @@
     "build:code-editor": "node scripts/build-code-editor.js"
   },
   "jest": {
+    "testEnvironmentOptions": {
+      "globalsCleanup": "off"
+    },
     "transform": {
       "^.+\\.js$": "babel-jest"
     },

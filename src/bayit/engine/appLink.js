@@ -18,7 +18,7 @@
  */
 import { deflateSync, Inflate, strToU8, strFromU8 } from "fflate";
 import { buildMiniAppFile, parseMiniAppFile, MiniAppFileError } from "./miniApps.js";
-import { MAX_PACKAGE_BYTES, PROVIDED } from "./packages.js";
+import { MAX_PACKAGE_BYTES, PARTS_FROM_NPM, PROVIDED } from "./packages.js";
 import { toBase64, fromBase64, QR_MAX_CHARS } from "./qr.js";
 
 export const ADD_LINK = "salarypro://add?";
@@ -62,7 +62,11 @@ function unzipText(bytes) {
 }
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const PKG_NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/;
+// "name", or "name@1.2.3" for a second version of it.
+const PKG_NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(@[\w.+-]+)?$/;
+/** { a: text } with only texts (and false, where it is allowed). */
+const texts = (o, no = false) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k, v]) => k !== "__proto__" && (typeof v === "string" || (no && v === false))));
+const kept = (key, o) => (Object.keys(o).length ? { [key]: o } : {});
 
 /** Installed packages from another phone, only in the shape packages.js makes. */
 export function cleanInstalled(installed) {
@@ -70,7 +74,7 @@ export function cleanInstalled(installed) {
   if (!isObject(installed)) return out;
   let size = 0;
   for (const [name, p] of Object.entries(installed)) {
-    if (!PKG_NAME.test(name) || name.length > 214 || PROVIDED.includes(name)) continue;
+    if (!PKG_NAME.test(name) || name.length > 280 || (PROVIDED.includes(name) && !PARTS_FROM_NPM.includes(name))) continue;
     if (!isObject(p) || !isObject(p.files)) continue;
     const files = {};
     for (const [path, code] of Object.entries(p.files)) {
@@ -84,6 +88,11 @@ export function cleanInstalled(installed) {
       files,
       deps: (Array.isArray(p.deps) ? p.deps : []).filter((d) => typeof d === "string"),
       user: p.user === true,
+      // Which file each import opens (packages.js), and the signature it was installed with.
+      ...(isObject(p.entries) ? { entries: texts(p.entries) } : {}),
+      ...kept("use", texts(p.use)),
+      ...kept("links", Object.fromEntries(Object.entries(isObject(p.links) ? p.links : {}).filter(([k]) => k !== "__proto__").map(([k, v]) => [k, texts(v, true)]))),
+      ...(/^sha512-[A-Za-z0-9+/=]{80,100}$/.test(p.integrity) ? { integrity: p.integrity } : {}),
     };
   }
   if (size > MAX_PACKAGE_BYTES) throw new MiniAppFileError("האפליקציה גדולה מדי");

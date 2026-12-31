@@ -15,6 +15,8 @@ const PY_KEYWORDS = new Set(
     .split(" "),
 );
 const PY_ATOMS = new Set(["True", "False", "None"]);
+const RUBY_KEYWORDS = new Set("and begin break case class def do else elsif end ensure for if in module next not or raise require rescue return super then unless until when while yield".split(" "));
+const RUBY_ATOMS = new Set(["true", "false", "nil", "self"]);
 const LUA_KEYWORDS = new Set("and break do else elseif end for function goto if in local not or repeat return then until while".split(" "));
 const LUA_ATOMS = new Set(["true", "false", "nil"]);
 
@@ -42,10 +44,11 @@ function stringEnd(src, i, quote, multiline) {
 }
 
 function tokenizeScript(src, lang) {
-  const py = lang === "python";
+  const ruby = lang === "ruby";
+  const py = lang === "python" || ruby; // # comments, and no JSX
   const lua = lang === "lua";
-  const keywords = py ? PY_KEYWORDS : lua ? LUA_KEYWORDS : JS_KEYWORDS;
-  const atoms = py ? PY_ATOMS : lua ? LUA_ATOMS : JS_ATOMS;
+  const keywords = ruby ? RUBY_KEYWORDS : py ? PY_KEYWORDS : lua ? LUA_KEYWORDS : JS_KEYWORDS;
+  const atoms = ruby ? RUBY_ATOMS : py ? PY_ATOMS : lua ? LUA_ATOMS : JS_ATOMS;
   const jsx = !py && !lua;
   const out = [];
   let i = 0;

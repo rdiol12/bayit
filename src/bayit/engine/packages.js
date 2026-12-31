@@ -6,31 +6,59 @@
  * a big package stays small. Its dependencies come along the same way.
  * Inside the sandbox the files are compiled (sucrase: import/export and
  * JSX) the first time they are required, and `import x from "name"` finds
- * them. Packages with native code (Swift, Kotlin, Java, Objective-C)
- * can't run without a new build of SalaryApp, so they are refused.
+ * them. Popular packages with native code have Bayit's own version of them
+ * (PROVIDED); others with Swift, Kotlin, Java or Objective-C can't run
+ * without a new build of Bayit, so they are refused, with the reason.
  *
- * Stored shape, per app: { [name]: { version, main, files: { path: code }, deps: [names], user } }
- * (user: the user added it; the others came along as dependencies).
+ * Every download is checked against the hash the registry gives for it, and
+ * the exact version and hash are kept (lockOf), so an app that is shared
+ * gets the same code on the next phone.
+ *
+ * Stored shape, per app: { [key]: { version, integrity, main, entries, links,
+ * files: { path: code }, deps: [keys], use, user } }
+ *   key       the package's name; "name@1.2.3" for a second version of one
+ *   user      the user added it; the others came along as dependencies
+ *   entries   { "": file, "sub/path": file }: what an import of it opens
+ *   links     { file: { specifier: "./file" | "package" | false } }: imports the
+ *             package changes for browsers and phones (false: an empty module)
+ *   use       { name: key }: which version of a package this one was given
  * This file is pure (no React Native), so it is easy to test.
  */
 import { gunzipSync, strFromU8 } from "fflate";
 import { t } from "../../shared/i18n/index.js";
+import { PHONE_KIT } from "./phoneKitNames.js";
+import { checkHash, toBase64 } from "./hash.js";
 
-// Packages SalaryApp already gives every app: never downloaded.
+// Packages Bayit already gives every app: never downloaded. The second part
+// has native code, and Bayit has a version of its own (scripts/langs/phoneKit.js).
 export const PROVIDED = [
   "react", "react-native", "salaryapp", "react-native-svg", "expo-linear-gradient", "@expo/vector-icons",
   "react-native-reanimated", "react-native-maps", "react-native-webview", "expo-video", "expo-secure-store", "expo",
   "lodash", "dayjs", "zustand",
+  ...PHONE_KIT,
 ];
-// Node's own modules: not on a phone.
+// Node's own modules. Bayit has small versions of the ones that make sense on
+// a phone (scripts/langs/nodeKit.js), and four come from npm (NODE_FROM_NPM).
+// The rest are there only so that a package that never uses them can load.
 export const NODE_BUILTINS = [
   "fs", "path", "os", "child_process", "http", "https", "net", "tls", "crypto", "stream", "zlib", "dns",
   "cluster", "worker_threads", "readline", "vm", "module", "url", "util", "events", "buffer", "assert",
+  "querystring", "string_decoder", "punycode", "process", "timers", "tty", "constants", "http2", "inspector",
+  "perf_hooks", "async_hooks", "dgram", "v8", "repl", "diagnostics_channel",
 ];
-export const MAX_PACKAGE_BYTES = 6 * 1024 * 1024; // per app, all packages together
-const KEEP = /\.(js|cjs|mjs|jsx|json)$/i;
+// Of these, paths Bayit doesn't have ("dayjs/plugin/utc") can still come from npm.
+export const PARTS_FROM_NPM = ["lodash", "dayjs", "zustand"];
+export const NODE_FROM_NPM = { buffer: "buffer", stream: "stream-browserify", string_decoder: "string_decoder", punycode: "punycode" };
+export const MAX_PACKAGE_BYTES = 10 * 1024 * 1024; // per app, all packages together
+const KEEP = /\.(js|cjs|mjs|jsx|json|ts|tsx)$/i;
+// A package's own small pictures come along, as text the app can draw.
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+const MAX_PICTURE = 64 * 1024;
+const keeps = (p) => KEEP.test(p) && !/\.d\.[cm]?ts$/i.test(p);
 
 export class PackageError extends Error {}
+/** What came isn't what the registry (or the app's own list) says it should be. */
+export class HashError extends PackageError {}
 /** A package with Swift / Kotlin: it can only come with a new build. */
 export class NeedsBuildError extends PackageError {
   constructor(name, range = "latest") {
@@ -40,14 +68,17 @@ export class NeedsBuildError extends PackageError {
   }
 }
 
-/** "name", "name@1.2", "@scope/name@^2" -> { name, range }. */
+/** "name", "name@1.2", "@scope/name@^2", "name/part" -> { name, range, sub? }. */
 export function parseSpec(spec) {
   const s = String(spec || "").trim();
   const at = s.indexOf("@", s.startsWith("@") ? 1 : 0);
-  const name = (at > 0 ? s.slice(0, at) : s).trim().toLowerCase();
+  const whole = (at > 0 ? s.slice(0, at) : s).trim();
+  // "firebase/app": the part of it that the app imports.
+  const name = (whole.includes("..") ? whole : packageNameOf(whole)).toLowerCase();
+  const sub = whole.slice(name.length + 1);
   const range = (at > 0 ? s.slice(at + 1) : "").trim() || "latest";
   if (!/^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/.test(name)) throw new PackageError(t('"{0}" הוא לא שם של חבילה', s));
-  return { name, range };
+  return { name, range, ...(sub ? { sub } : {}) };
 }
 
 /** The package a specifier points at: "lodash/fp" -> "lodash", "@a/b/c" -> "@a/b". */
@@ -148,18 +179,33 @@ export function untgz(bytes) {
   return out;
 }
 
-/** Does the package bring native code? It would need a new build. */
+/** Does the package bring native code? It would need a new build. (Its examples and tests don't count.) */
 export const hasNativeCode = (paths) =>
-  paths.some((p) => /\.(podspec|swift|m|mm|kt|java|gradle)$/i.test(p) || /^(ios|android|cpp)\//.test(p));
+  paths.some(
+    (p) =>
+      !/(^|\/)(examples?|demos?|samples?|tests?|__tests__|docs|playground|fixtures)([-_ ][^/]*)?\//i.test(p) &&
+      (/\.(podspec|swift|m|mm|kt|java|gradle)$/i.test(p) || /^(ios|android|cpp)\//.test(p)),
+  );
 
-// ---- resolving inside a package (the same rules run in the sandbox) ----
-const CONDITIONS = ["react-native", "browser", "require", "default", "import"];
-const pickExport = (target) => {
-  if (typeof target === "string") return target;
-  if (Array.isArray(target)) return target.map(pickExport).find(Boolean) || null;
+// ---- resolving inside a package (the sandbox follows `entries` and `links`) ----
+// Read in the order the package wrote them, except that "require" goes before "import".
+const CONDITIONS = new Set(["react-native", "browser", "require", "default", "import"]);
+/** The file an "exports" target means here, or null. ok(path): the file is really there. */
+const pickExport = (target, ok = (x) => x) => {
+  if (typeof target === "string") return ok(target) || null;
+  if (Array.isArray(target)) {
+    for (const x of target) {
+      const r = pickExport(x, ok);
+      if (r) return r;
+    }
+    return null;
+  }
   if (target && typeof target === "object") {
-    for (const c of CONDITIONS) if (target[c] !== undefined) {
-      const r = pickExport(target[c]);
+    // The code here is loaded with require: "import" only when nothing else fits.
+    const all = Object.keys(target).filter((c) => CONDITIONS.has(c));
+    const keys = [...all.filter((c) => c !== "import"), ...all.filter((c) => c === "import")];
+    for (const c of keys) {
+      const r = pickExport(target[c], ok);
       if (r) return r;
     }
   }
@@ -174,17 +220,28 @@ const norm = (p) => {
   }
   return out.join("/");
 };
+const ENDINGS = ["", ".js", ".cjs", ".mjs", ".jsx", ".json", ".ts", ".tsx"];
+const PHONE_ENDINGS = [".native.js", ".native.ts", ".native.tsx"];
 
-/** The file a path means: itself, with .js/.json, or a folder's index. */
+/** The file a path means: itself, with .js/.json/.ts, or a folder's index. */
 export function fileOf(files, p) {
   p = norm(p);
-  for (const c of [p, `${p}.js`, `${p}.cjs`, `${p}.mjs`, `${p}.jsx`, `${p}.json`, `${p}/index.js`, `${p}/index.cjs`, `${p}/index.mjs`, `${p}/index.json`]) {
-    if (files[c] !== undefined) return c;
-  }
-  if (files[`${p}/package.json`] !== undefined) {
+  // "./x.js" written in TypeScript is x.ts.
+  const bare = /\.[cm]?jsx?$/.test(p) ? p.replace(/\.[cm]?jsx?$/, "") : null;
+  const tries = [
+    ...PHONE_ENDINGS.map((e) => p + e),
+    ...ENDINGS.map((e) => p + e),
+    ...(p ? ENDINGS.slice(1).map((e) => `${p}/index${e}`) : ENDINGS.slice(1).map((e) => `index${e}`)),
+    ...(bare ? [`${bare}.ts`, `${bare}.tsx`] : []),
+  ];
+  for (const c of tries) if (c && files[c] !== undefined) return c;
+  if (p && files[`${p}/package.json`] !== undefined) {
     try {
-      const main = JSON.parse(files[`${p}/package.json`]).main;
-      if (main) return fileOf(files, `${p}/${main}`);
+      const pj = JSON.parse(files[`${p}/package.json`]);
+      for (const main of [pj["react-native"], pj.browser, pj.main, pj.module]) {
+        const f = typeof main === "string" && fileOf(files, `${p}/${main}`);
+        if (f) return f;
+      }
     } catch (e) {}
   }
   return null;
@@ -193,23 +250,27 @@ export function fileOf(files, p) {
 /** The file of "name" or "name/sub" inside the package with this package.json. */
 export function entryOf(pkgJson, files, sub = "") {
   const pj = pkgJson || {};
-  if (pj.exports && typeof pj.exports === "object" && !Array.isArray(pj.exports) && Object.keys(pj.exports).some((k) => k.startsWith("."))) {
+  const found = (p) => fileOf(files, p);
+  const ex = pj.exports;
+  if (ex && typeof ex === "object" && !Array.isArray(ex) && Object.keys(ex).some((k) => k.startsWith("."))) {
     const key = sub ? `./${sub}` : ".";
-    let target = pj.exports[key];
-    if (target === undefined) {
-      const star = Object.keys(pj.exports).find((k) => k.includes("*") && key.startsWith(k.split("*")[0]));
-      if (star) {
-        const t = pickExport(pj.exports[star]);
-        if (t) target = t.replace("*", key.slice(star.split("*")[0].length));
+    if (ex[key] !== undefined) {
+      const f = pickExport(ex[key], found);
+      if (f) return f;
+    } else {
+      // "./lib/*": the longest beginning that fits wins, as in Node.
+      const stars = Object.keys(ex)
+        .filter((k) => k.includes("*") && key.startsWith(k.split("*")[0]) && key.endsWith(k.split("*")[1]))
+        .sort((a, b) => b.indexOf("*") - a.indexOf("*"));
+      for (const k of stars) {
+        const [pre, post] = k.split("*");
+        const mid = key.slice(pre.length, key.length - post.length);
+        const f = pickExport(ex[k], (x) => found(x.split("*").join(mid)));
+        if (f) return f;
       }
     }
-    const t = pickExport(target);
-    if (t) {
-      const f = fileOf(files, t);
-      if (f) return f;
-    }
-  } else if (!sub && pj.exports) {
-    const f = fileOf(files, pickExport(pj.exports) || "");
+  } else if (!sub && ex) {
+    const f = pickExport(ex, found);
     if (f) return f;
   }
   if (sub) return fileOf(files, sub);
@@ -222,6 +283,47 @@ export function entryOf(pkgJson, files, sub = "") {
   return fileOf(files, "index");
 }
 
+/**
+ * What a package swaps on phones and in browsers ("browser" and "react-native"
+ * maps, and its own "#names"): swap(file it was asked from, specifier,
+ * file it means or null) gives a specifier, false (nothing), or undefined (no change).
+ */
+function swapper(pj, files) {
+  const map = {};
+  for (const field of ["browser", "react-native"]) {
+    if (pj[field] && typeof pj[field] === "object") Object.assign(map, pj[field]);
+  }
+  const byFile = {};
+  const byName = {};
+  for (const [from, to] of Object.entries(map)) {
+    if (from.startsWith(".") || files[norm(from)] !== undefined) {
+      const f = fileOf(files, from);
+      if (f) byFile[f] = to;
+    } else byName[from] = to;
+  }
+  const target = (to) => {
+    if (to === false) return false;
+    if (typeof to !== "string") return undefined;
+    if (!to.startsWith(".")) return to;
+    const f = fileOf(files, to);
+    return f ? `./${f}` : undefined;
+  };
+  return (spec, file) => {
+    if (file !== null) return file in byFile && target(byFile[file]) !== `./${file}` ? target(byFile[file]) : undefined;
+    if (spec in byName) return target(byName[spec]);
+    if (spec.startsWith("#") && pj.imports) {
+      let found = null;
+      const hit = pickExport(pj.imports[spec], (x) => {
+        if (!x.startsWith(".")) return (found = x);
+        const f = fileOf(files, x);
+        return f && (found = `./${f}`);
+      });
+      return hit ? found : undefined;
+    }
+    return undefined;
+  };
+}
+
 /** What a file imports or requires (static strings only). */
 export function specifiersIn(code) {
   const out = new Set();
@@ -231,62 +333,131 @@ export function specifiersIn(code) {
   return [...out];
 }
 
+/** A smaller build of the same file, when the package has one ("x.min.js" beside a big "x.js"). */
+const smaller = (files, f) => {
+  if (!f || String(files[f]).length < 1024 * 1024) return f;
+  const min = f.replace(/\.([cm]?js)$/, ".min.$1");
+  return min !== f && files[min] !== undefined ? min : f;
+};
+
 /**
  * Keeps the JavaScript files of a package that are reachable from what is
  * used of it: subs is the set of paths imported ("" is the package itself,
  * "fp" is "name/fp"); all: also every path its "exports" names (a package
- * the user adds). Returns { version, main, files, deps: { name: { range, subs } } }.
+ * the user adds). Returns { version, main, entries, links, files,
+ * deps: { name: { range, subs, optional } } }.
  */
-export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false } = {}) {
+export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false, soft = false } = {}) {
   const paths = Object.keys(rawFiles);
   if (hasNativeCode(paths)) throw new NeedsBuildError(name);
   const text = {};
-  for (const p of paths) if (KEEP.test(p) || p === "package.json") text[p] = typeof rawFiles[p] === "string" ? rawFiles[p] : strFromU8(rawFiles[p]);
+  for (const p of paths) if (keeps(p) || p === "package.json") text[p] = typeof rawFiles[p] === "string" ? rawFiles[p] : strFromU8(rawFiles[p]);
   let pj = {};
   try {
     pj = JSON.parse(text["package.json"] || "{}");
   } catch (e) {}
   const label = name || pj.name || "החבילה";
-  const main = entryOf(pj, text);
+  const swap = swapper(pj, text);
+  const open = (sub) => {
+    const f = entryOf(pj, text, sub);
+    const to = f && swap(f, f);
+    return smaller(text, typeof to === "string" && to.startsWith("./") ? to.slice(2) : f);
+  };
+  const paths_ = pj.exports && typeof pj.exports === "object" ? Object.keys(pj.exports).filter((k) => k.startsWith("./") && !k.includes("*") && !/\.(json|css|map)$/.test(k)).map((k) => k.slice(2)) : [];
+  const main = open("");
+  const entries = {};
   const queue = [];
   for (const sub of subs) {
-    const f = sub ? entryOf(pj, text, sub) : main;
+    const f = sub ? open(sub) : main;
+    // firebase: nothing at "firebase" itself, only "firebase/app" and the like.
+    if (!f && !sub && paths_.length && subs.size > 1) continue;
+    // A package another one asks for a part of that isn't there: only that import fails, when it runs.
+    if (!f && soft) continue;
+    if (!f && !sub && paths_.length) throw new PackageError(t("ב-{0} מייבאים חלק מסוים, למשל {1}", label, `${label}/${paths_[0]}`));
     if (!f) throw new PackageError(sub ? t("אין ב-{0} קובץ בשם {1}", label, sub) : t("ב-{0} אין קובץ JavaScript לפתוח", label));
+    entries[sub] = f;
     queue.push(f);
   }
   // Sub-paths named in "exports" can be imported too (like "pkg/sub").
-  if (all && pj.exports && typeof pj.exports === "object") {
-    for (const k of Object.keys(pj.exports)) if (k.startsWith("./") && !k.includes("*") && !/\.json$/.test(k)) {
-      const f = entryOf(pj, text, k.slice(2));
-      if (f) queue.push(f);
+  if (all) {
+    for (const sub of paths_) {
+      const f = open(sub);
+      if (f && entries[sub] === undefined) {
+        entries[sub] = f;
+        queue.push(f);
+      }
     }
   }
   const keep = { "package.json": text["package.json"] || "{}" };
   const used = new Map();
+  const links = {};
+  const want = (spec) => {
+    const n = packageNameOf(spec);
+    if (!used.has(n)) used.set(n, new Set());
+    used.get(n).add(spec.slice(n.length + 1).replace(/\/$/, ""));
+  };
   while (queue.length) {
     const f = queue.pop();
     if (keep[f] !== undefined && f !== "package.json") continue;
     keep[f] = text[f];
     if (/\.json$/i.test(f)) continue;
+    const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
+    const link = (spec, to) => ((links[f] = links[f] || {})[spec] = to);
     for (const spec of specifiersIn(text[f])) {
-      if (spec.startsWith(".") || spec.startsWith("/")) {
-        const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
-        const r = fileOf(text, spec.startsWith("/") ? spec : `${dir}/${spec}`);
-        if (r && keep[r] === undefined) queue.push(r);
-      } else {
-        const n = packageNameOf(spec);
-        if (!used.has(n)) used.set(n, new Set());
-        used.get(n).add(spec.slice(n.length + 1));
+      const own = spec.startsWith(".") || spec.startsWith("/") ? fileOf(text, spec.startsWith("/") ? spec : `${dir}/${spec}`) : null;
+      if (own === null && /^[./]/.test(spec)) {
+        const pic = PICTURE.test(spec) ? norm(spec.startsWith("/") ? spec : `${dir}/${spec}`) : null;
+        const at = pic && [pic, pic.replace(/\.(\w+)$/, "@2x.$1"), pic.replace(/\.(\w+)$/, "@3x.$1")].find((p) => rawFiles[p] && rawFiles[p].length <= MAX_PICTURE);
+        if (at) {
+          keep[pic] = `data:image/${/\.(\w+)$/.exec(pic)[1].toLowerCase().replace("jpg", "jpeg")};base64,${toBase64(rawFiles[at])}`;
+          link(spec, `./${pic}`);
+        }
+        continue;
       }
+      const to = swap(spec, own);
+      if (to === false) link(spec, false);
+      else if (typeof to === "string") {
+        link(spec, to);
+        if (to.startsWith("./")) queue.push(to.slice(2));
+        else want(to);
+      } else if (own !== null) {
+        if (keep[own] === undefined) queue.push(own);
+      } else if (packageNameOf(spec) === pj.name) {
+        // The package imports itself by its name.
+        const e = open(spec.slice(pj.name.length + 1));
+        if (e) {
+          link(spec, `./${e}`);
+          queue.push(e);
+        }
+      } else want(spec);
     }
   }
   const declared = { ...(pj.peerDependencies || {}), ...(pj.optionalDependencies || {}), ...(pj.dependencies || {}) };
   const deps = {};
-  for (const [d, dSubs] of used) {
-    if (d === pj.name || PROVIDED.includes(d) || NODE_BUILTINS.includes(d.replace(/^node:/, ""))) continue;
-    if (declared[d] !== undefined) deps[d] = { range: declared[d], subs: dSubs };
+  for (const [d0, dSubs] of used) {
+    const d = d0.replace(/^node:/, "");
+    const node = NODE_BUILTINS.includes(d);
+    // Its own copy of one of Node's modules ("events"), as it asked.
+    if (node && declared[d] === undefined) {
+      const from = !pj.browser || pj.browser[d] !== false ? NODE_FROM_NPM[d] : null;
+      if (from) deps[from] = { range: "latest", subs: new Set([...dSubs, ""]), optional: true };
+      continue;
+    }
+    if (d === pj.name) continue;
+    if (PROVIDED.includes(d)) {
+      // Bayit has the package itself, but not every path in it (dayjs/plugin/utc).
+      const more = [...dSubs].filter((x) => x && PARTS_FROM_NPM.includes(d) && d !== "lodash");
+      if (more.length) deps[d] = { range: declared[d] || "latest", subs: new Set(more) };
+      continue;
+    }
+    // Babel puts this one in what it writes, and packages forget to say they need it.
+    if (declared[d] === undefined && d === "@babel/runtime") declared[d] = "^7.0.0";
+    if (declared[d] !== undefined) {
+      const optional = pj.dependencies?.[d] === undefined && (pj.optionalDependencies?.[d] !== undefined || pj.peerDependenciesMeta?.[d]?.optional === true);
+      deps[d] = { range: declared[d], subs: dSubs, ...(optional ? { optional: true } : {}) };
+    }
   }
-  return { version: pj.version || "0.0.0", main: main || null, files: keep, deps };
+  return { version: pj.version || "0.0.0", main: main || null, entries, links, files: keep, deps };
 }
 
 // ---- the app's package.json and patch files ----
@@ -387,26 +558,33 @@ export function applyPatch(files, diffs, name) {
 export const sizeOf = (pkgs) =>
   Object.values(pkgs || {}).reduce((n, p) => n + Object.values(p.files || {}).reduce((m, c) => m + String(c).length, 0), 0);
 
+/** "name@1.2.3" -> "name", "name" -> "name": the package a key in the store is. */
+export const nameOfKey = (key) => {
+  const at = key.indexOf("@", 1);
+  return at > 0 ? key.slice(0, at) : key;
+};
+
+/** Is what's installed enough for these paths of it? (Older installs didn't note them.) */
+const hasSubs = (have, subs) => [...subs].every((x) => (have.entries ? have.entries[x] !== undefined : x === "" ? !!have.main : true));
+
 /**
  * Installs a package and what it needs into `installed` (a copy is returned).
- * get(name, range) resolves to { version, bytes } of the package's .tgz;
+ * get(name, range) resolves to { version, bytes, integrity } of the package's .tgz;
  * for an opened file, pass first: { bytes } and the name is read from it.
+ * paths: parts of it the app's code imports ("app" of "firebase/app").
  */
-export async function installPackage(spec, installed, get, first = null, { patches = {}, native = {} } = {}) {
-  const out = { ...(installed || {}) };
+export async function installPackage(spec, installed, get, first = null, { patches = {}, native = {}, paths = [], away = null } = {}) {
+  let out = { ...(installed || {}) };
   const patched = [];
   // A package with a patch file gets it before anything is traced.
   const readTgz = (name, bytes) => {
     const files = untgz(bytes);
     if (!patches[name]) return files;
     const text = {};
-    for (const [p, b] of Object.entries(files)) text[p] = KEEP.test(p) || p === "package.json" ? strFromU8(b) : b;
-    patched.push(name);
+    for (const [p, b] of Object.entries(files)) text[p] = keeps(p) || p === "package.json" ? strFromU8(b) : b;
+    if (!patched.includes(name)) patched.push(name);
     return applyPatch(text, patches[name], name);
   };
-  const raw = new Map(); // name -> files of its .tgz, read once
-  const want = new Map(); // name -> { range, subs, user }
-  const done = new Map(); // name -> subs it was trimmed with
   const nameIn = (files) => {
     try {
       const pj = files["package.json"];
@@ -416,72 +594,183 @@ export async function installPackage(spec, installed, get, first = null, { patch
     }
   };
   let top;
+  let range = "*";
+  let given = null;
+  let topSubs = new Set(["", ...paths]);
   if (first) {
-    let files = untgz(first.bytes);
-    top = nameIn(files);
-    if (top && patches[top]) files = readTgz(top, first.bytes);
+    given = untgz(first.bytes);
+    top = nameIn(given);
+    if (top && patches[top]) given = readTgz(top, first.bytes);
     if (!top) throw new PackageError(t("לחבילה אין שם"));
-    raw.set(top, files);
-    want.set(top, { range: "*", subs: new Set([""]), user: true });
   } else {
-    top = parseSpec(spec).name;
-    want.set(top, { range: parseSpec(spec).range, subs: new Set([""]), user: true });
+    const p = parseSpec(spec);
+    top = p.name;
+    range = p.range;
+    if (p.sub) topSubs.add(p.sub);
   }
-  if (PROVIDED.includes(top)) throw new PackageError(t("{0} כבר כלולה בבית", top));
+  if (PROVIDED.includes(top)) {
+    topSubs.delete("");
+    if (!PARTS_FROM_NPM.includes(top) || !topSubs.size) throw new PackageError(t("{0} כבר כלולה בבית", top));
+  }
   // A native package this build was compiled with: nothing to download.
   if (native[top]) return { packages: out, name: top, added: [], patched, native: native[top] };
+
+  // One node for each version of a package that is needed.
+  const nodes = []; // { name, range, subs, user, files?, version?, integrity?, key?, done? }
   const added = [];
-  for (let guard = 0; guard < 500; guard++) {
-    const next = [...want.keys()].find((n) => {
-      const d = done.get(n);
-      return !d || [...want.get(n).subs].some((x) => !d.has(x));
-    });
-    if (!next) break;
-    const w = want.get(next);
-    const have = out[next];
-    // An installed package that fits and already has what is used stays.
-    if (!w.user && !raw.has(next) && !patches[next] && have && satisfies(have.version, w.range) && [...w.subs].every((x) => x === "" ? have.main : true)) {
-      done.set(next, new Set(w.subs));
+  const skipped = [];
+  const taken = (key) => nodes.some((n) => n.key === key);
+  const download = async (n) => {
+    if (n.files) return;
+    const r = await get(n.name, n.range);
+    n.files = readTgz(n.name, r.bytes);
+    n.version = r.version;
+    n.integrity = r.integrity;
+  };
+  const versionIn = (files) => {
+    try {
+      const pj = files["package.json"];
+      return JSON.parse(typeof pj === "string" ? pj : strFromU8(pj)).version || "0.0.0";
+    } catch (e) {
+      return "0.0.0";
+    }
+  };
+  /** The node for a dependency: one already here whose version fits, or a new one. */
+  const nodeFor = (name, r, subs) => {
+    const fits = (n) => n.name === name && (n.version ? satisfies(n.version, r) || r === "latest" || !parseV(String(r).replace(/^\D+/, "")) : n.range === r);
+    // "preact": "npm:other-name@1": another package under this name.
+    const alias = /^npm:((?:@[^/]+\/)?[^@]+)(?:@(.+))?$/.exec(String(r));
+    if (alias) return nodeFor(alias[1].toLowerCase(), alias[2] || "latest", subs);
+    let n = nodes.find(fits);
+    // One that waits for its download, asked for in an exact version ("0.9.13" for "0.x").
+    n = n || nodes.find((x) => x.name === name && !x.version && /^\d+\.\d+\.\d+/.test(x.range) && satisfies(x.range, r));
+    if (n) {
+      subs.forEach((x) => n.subs.add(x));
+      return n;
+    }
+    n = { name, range: r, subs: new Set(subs), user: false };
+    // An installed one that fits stays as it is, with nothing to download.
+    const key = Object.keys(out).find((k) => nameOfKey(k) === name && !taken(k) && (r === "latest" || satisfies(out[k].version, r)));
+    if (key && !patches[name]) {
+      n.version = out[key].version;
+      n.key = key;
+      n.have = out[key];
+    }
+    nodes.push(n);
+    return n;
+  };
+  nodes.push({ name: top, range, subs: topSubs, user: true, files: given || undefined, version: given ? versionIn(given) : undefined });
+
+  for (let guard = 0; guard < 2000; guard++) {
+    const n = nodes.find((x) => !x.done || [...x.subs].some((y) => !x.done.has(y)));
+    if (!n) break;
+    if (n.have && hasSubs(n.have, n.subs)) {
+      n.done = new Set(n.subs);
       continue;
     }
-    if (!raw.has(next)) raw.set(next, readTgz(next, (await get(next, w.range)).bytes));
+    if (n.have) {
+      // More of it is needed than was kept: the same version again.
+      n.range = n.version;
+      n.user = !!n.have.user;
+      (n.have.entries ? Object.keys(n.have.entries) : [""]).forEach((x) => n.subs.add(x));
+      n.have = null;
+    }
     let pkg;
     try {
-      pkg = trimPackage(raw.get(next), { name: next, subs: w.subs, all: w.user });
+      await download(n);
+      pkg = trimPackage(n.files, { name: n.name, subs: n.subs, all: n.user && !n.small && !paths.length, soft: !n.user });
+      // Everything it exports is too much: only what is asked for.
+      if (n.user && !n.small && !PROVIDED.includes(n.name) && sizeOf({ x: pkg }) > MAX_PACKAGE_BYTES / 2) {
+        n.small = true;
+        pkg = trimPackage(n.files, { name: n.name, subs: n.subs });
+      }
     } catch (e) {
-      if (e instanceof NeedsBuildError) e.range = w.range;
+      if (n.optional && !(e instanceof HashError)) {
+        // Something it can do without (a peer it marks optional).
+        nodes.splice(nodes.indexOf(n), 1);
+        skipped.push(n.name);
+        continue;
+      }
+      if (e instanceof NeedsBuildError && away && n.name !== top) {
+        // The rest of the package may well work without it.
+        away[n.name] = n.asked || n.range;
+        nodes.splice(nodes.indexOf(n), 1);
+        skipped.push(n.name);
+        continue;
+      }
+      if (e instanceof NeedsBuildError) {
+        e.range = n.asked || n.range;
+        if (n.name !== top) e.message = t("{0} צריכה את {1}: {2}", top, n.name, e.message);
+      }
       throw e;
     }
-    out[next] = { version: pkg.version, main: pkg.main, files: pkg.files, deps: Object.keys(pkg.deps), user: w.user || !!have?.user };
-    if (!added.includes(next)) added.push(next);
-    done.set(next, new Set(w.subs));
+    if (!n.key) {
+      const free = (k) => !taken(k) && (out[k] === undefined || n.user || out[k].version === n.version);
+      n.key = free(n.name) ? n.name : `${n.name}@${n.version}`;
+    }
+    n.pkg = pkg;
+    n.done = new Set(n.subs);
+    n.links = {};
     for (const [d, info] of Object.entries(pkg.deps)) {
-      if (native[d]) continue; // compiled into this build
-      const cur = want.get(d);
-      if (cur) info.subs.forEach((x) => cur.subs.add(x));
-      else want.set(d, { range: info.range, subs: new Set(info.subs), user: false });
+      if (native[d] || skipped.includes(d)) continue; // compiled into this build
+      const before = nodes.length;
+      const dep = nodeFor(d, info.range, info.subs);
+      if (nodes.length > before && info.optional) dep.optional = true;
+      n.links[d] = dep;
     }
   }
+  for (const n of nodes) {
+    if (!n.pkg) continue;
+    const was = out[n.key];
+    const deps = Object.entries(n.links).filter(([, d]) => d.key);
+    const use = Object.fromEntries(deps.filter(([d, x]) => x.key !== d).map(([d, x]) => [d, x.key]));
+    out[n.key] = {
+      version: n.version || n.pkg.version,
+      ...(n.integrity ? { integrity: n.integrity } : {}),
+      main: n.pkg.main,
+      entries: n.pkg.entries,
+      ...(Object.keys(n.pkg.links).length ? { links: n.pkg.links } : {}),
+      files: n.pkg.files,
+      deps: deps.map(([, x]) => x.key),
+      ...(Object.keys(use).length ? { use } : {}),
+      user: n.user || !!was?.user,
+    };
+    added.push(n.key);
+  }
+  out = prune(out);
   if (sizeOf(out) > MAX_PACKAGE_BYTES) {
     throw new PackageError(t("גדול מדי: כל החבילות של אפליקציה יחד יכולות לתפוס עד {0} MB", Math.round(MAX_PACKAGE_BYTES / 1024 / 1024)));
   }
-  return { packages: out, name: top, added, patched };
+  return { packages: out, name: top, added: added.filter((k) => out[k]), patched, skipped };
+}
+
+/** Without the packages that nothing the user added still reaches. */
+function prune(all) {
+  const reach = new Set();
+  const walk = (n) => {
+    if (reach.has(n) || !all[n]) return;
+    reach.add(n);
+    (all[n].deps || []).forEach(walk);
+  };
+  Object.keys(all).filter((n) => all[n].user).forEach(walk);
+  return Object.fromEntries(Object.entries(all).filter(([n]) => reach.has(n)));
 }
 
 /**
  * Installs everything an app's package.json lists that isn't there yet
- * (or doesn't fit the range). Returns { packages, added, failed: [{ name, error }] }.
+ * (or doesn't fit the range). paths: { name: [parts the app imports] }.
+ * Returns { packages, added, failed: [{ name, error }] }.
  */
-export async function installManifest(manifest, installed, get, { patches = {}, native = {} } = {}) {
+export async function installManifest(manifest, installed, get, { patches = {}, native = {}, paths = {} } = {}) {
   let pkgs = { ...(installed || {}) };
   const added = [];
   const failed = [];
   const needsBuild = {};
   for (const [name, range] of Object.entries(manifest || {})) {
     if (native[name]) continue;
-    if (pkgs[name]?.user && satisfies(pkgs[name].version, range) && !patches[name]) continue;
+    if (pkgs[name]?.user && fitsRange(pkgs[name].version, range) && !patches[name] && hasSubs(pkgs[name], paths[name] || [])) continue;
     try {
-      const r = await installPackage(`${name}@${range}`, pkgs, get, null, { patches, native });
+      const r = await installPackage(`${name}@${range}`, pkgs, get, null, { patches, native: { ...native, ...needsBuild }, paths: paths[name] || [], away: needsBuild });
       pkgs = r.packages;
       added.push(...r.added);
     } catch (e) {
@@ -492,9 +781,11 @@ export async function installManifest(manifest, installed, get, { patches = {}, 
   return { packages: pkgs, added, failed, needsBuild };
 }
 
+const fitsRange = (version, range) => range === "latest" || satisfies(version, range);
+
 /** What still has to be installed for the app's package.json: [name]. */
 export const missingFrom = (manifest, installed, native = {}) =>
-  Object.entries(manifest || {}).filter(([n, r]) => !native[n] && (!installed?.[n] || !satisfies(installed[n].version, r))).map(([n]) => n);
+  Object.entries(manifest || {}).filter(([n, r]) => !native[n] && (!installed?.[n] || !fitsRange(installed[n].version, r))).map(([n]) => n);
 
 /** The text for the build's "native_packages" box: "name@range, ...". */
 export const buildListText = (needed) =>
@@ -506,31 +797,126 @@ export const buildListText = (needed) =>
 export function removePackage(installed, name) {
   const out = { ...(installed || {}) };
   delete out[name];
-  // Keep only what the packages the user added still reach.
-  const reach = new Set();
-  const walk = (n) => {
-    if (reach.has(n) || !out[n]) return;
-    reach.add(n);
-    (out[n].deps || []).forEach(walk);
-  };
-  Object.keys(out).filter((n) => out[n].user).forEach(walk);
-  for (const n of Object.keys(out)) if (!reach.has(n)) delete out[n];
-  return out;
+  return prune(out);
 }
 
-/** The npm registry: metadata, then the .tgz of the chosen version. */
-export function npmGetter(fetchFn) {
-  return async (name, range) => {
-    const res = await fetchFn(`https://registry.npmjs.org/${name.replace("/", "%2F")}`, { headers: { Accept: "application/vnd.npm.install-v1+json" } });
-    if (res.status === 404) throw new PackageError(t("אין חבילה בשם {0}", name));
-    if (!res.ok) throw new PackageError(t("npm החזיר שגיאה {0}", res.status));
-    const meta = await res.json();
+// ---- the exact versions and hashes of an app's packages, for sharing it ----
+/** { key: [version, integrity] } of everything installed from a registry. */
+export const lockOf = (installed) =>
+  Object.fromEntries(Object.entries(installed || {}).filter(([, p]) => p.integrity).map(([k, p]) => [k, [p.version, p.integrity]]));
+
+/**
+ * The same getter, but what the lock lists comes in that exact version and
+ * must have that exact hash; anything else is taken as usual.
+ */
+export const lockedGetter = (get, lock) => async (name, range) => {
+  const hit = Object.entries(lock || {}).find(([k, [v]]) => nameOfKey(k) === name && (range === "latest" || range === v || satisfies(v, range)));
+  if (!hit) return get(name, range);
+  const [version, integrity] = hit[1];
+  const r = await get(name, version);
+  if (r.integrity !== integrity) throw new HashError(t("{0} השתנתה מאז שהאפליקציה נבנתה (חתימה אחרת), אז היא לא הותקנה", `${name}@${version}`));
+  return r;
+};
+
+// ---- the npm registry ----
+const REGISTRY = "https://registry.npmjs.org/";
+const urlName = (name) => name.replace("/", "%2F");
+
+/** Metadata, then the .tgz of the chosen version, checked against its hash. */
+export function npmGetter(fetchFn, { hash } = {}) {
+  const metas = new Map(); // read once for each package, however many need it
+  const metaOf = (name) => {
+    if (!metas.has(name)) {
+      const ask = (async () => {
+        const res = await fetchFn(`${REGISTRY}${urlName(name)}`, { headers: { Accept: "application/vnd.npm.install-v1+json" } });
+        if (res.status === 404) throw new PackageError(t("אין חבילה בשם {0}", name));
+        if (!res.ok) throw new PackageError(t("npm החזיר שגיאה {0}", res.status));
+        return res.json();
+      })();
+      ask.catch(() => metas.delete(name));
+      metas.set(name, ask);
+    }
+    return metas.get(name);
+  };
+  const get = async (name, range) => {
+    const meta = await metaOf(name);
     const version = pickVersion(meta, range);
     if (!version) throw new PackageError(t("אין ל-{0} גרסה שמתאימה ל-{1}", name, range));
-    const url = meta.versions[version]?.dist?.tarball;
+    const dist = meta.versions[version]?.dist;
+    const url = dist?.tarball;
+    // Skia and the like: hundreds of MB, all of it compiled code.
+    if (dist?.unpackedSize > 60 * 1024 * 1024 && /react-native|expo|skia|w?gpu/.test(name)) throw new NeedsBuildError(name);
     if (!url || !/^https:\/\/registry\.npmjs\.org\//.test(url)) throw new PackageError(t("אין קובץ להורדה של {0}", `${name}@${version}`));
     const tg = await fetchFn(url);
     if (!tg.ok) throw new PackageError(t("ההורדה נכשלה ({0})", tg.status));
-    return { version, bytes: new Uint8Array(await tg.arrayBuffer()) };
+    const bytes = new Uint8Array(await tg.arrayBuffer());
+    const integrity = String(dist.integrity || "").split(/\s+/).find((x) => /^sha512-/.test(x));
+    if (!integrity) throw new HashError(t("ל-{0} אין חתימה ב-npm, אז אי אפשר לבדוק מה ירד", `${name}@${version}`));
+    if (!(await checkHash(bytes, integrity, hash))) throw new HashError(t("{0} ירדה פגומה או שונתה בדרך (החתימה לא מתאימה), אז היא לא הותקנה", `${name}@${version}`));
+    return { version, bytes, integrity, deprecated: meta.versions[version].deprecated || null };
   };
+  /** [versions] of a package, newest first, without pre-releases. */
+  get.versions = async (name) => {
+    const meta = await metaOf(name);
+    return Object.keys(meta.versions || {}).filter((v) => !/-/.test(v)).sort((a, b) => cmp(parseV(b), parseV(a)));
+  };
+  return get;
 }
+
+/** Packages by words: [{ name, version, about, weekly }], as npm's own search orders them. */
+export async function searchNpm(fetchFn, words, size = 20) {
+  const text = String(words || "").trim().slice(0, 100);
+  if (!text) return [];
+  const res = await fetchFn(`${REGISTRY}-/v1/search?size=${size}&text=${encodeURIComponent(text)}`);
+  if (!res.ok) throw new PackageError(t("npm החזיר שגיאה {0}", res.status));
+  const list = (await res.json())?.objects;
+  return (Array.isArray(list) ? list : [])
+    .filter((o) => o?.package?.name)
+    .map((o) => ({
+      name: String(o.package.name),
+      version: String(o.package.version || ""),
+      about: String(o.package.description || "").replace(/\s+/g, " ").slice(0, 160),
+      weekly: Number(o.downloads?.weekly) || 0,
+    }));
+}
+
+/** The newest version of each package that is newer than the installed one: { name: version }. */
+export async function updatesFor(fetchFn, installed) {
+  const out = {};
+  await Promise.all(
+    Object.entries(installed || {}).filter(([, p]) => p.user && p.integrity).map(async ([name, p]) => {
+      try {
+        const res = await fetchFn(`${REGISTRY}-/package/${urlName(name)}/dist-tags`);
+        const latest = res.ok ? (await res.json())?.latest : null;
+        if (latest && cmp(parseV(latest), parseV(p.version)) > 0) out[name] = String(latest);
+      } catch (e) {}
+    }),
+  );
+  return out;
+}
+
+// ---- what the app's own code imports ----
+/**
+ * { name: [paths] } of the packages an app's code imports, by name, from its
+ * files ([{ name, lang, code }]). Its own files and Bayit's packages are left out.
+ */
+export function importsOf(files, { provided = PROVIDED } = {}) {
+  const own = new Set((files || []).map((f) => f.name));
+  const out = {};
+  for (const f of files || []) {
+    if (!["js", "ts", "jsx"].includes(f.lang || "js")) continue;
+    // Not what is only written in a comment.
+    const code = String(f.code || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'])\/\/.*$/gm, "$1");
+    for (const spec of specifiersIn(code)) {
+      if (/^[./#]/.test(spec) || own.has(spec) || !/^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(\/[\w./-]*)?$/i.test(spec)) continue;
+      const name = packageNameOf(spec).toLowerCase();
+      const sub = spec.slice(name.length + 1);
+      if (NODE_BUILTINS.includes(name) || EXPO_UI.test(spec)) continue;
+      if (provided.includes(name) && !(sub && PARTS_FROM_NPM.includes(name) && name !== "lodash")) continue;
+      out[name] = out[name] || [];
+      if (sub && !out[name].includes(sub)) out[name].push(sub);
+    }
+  }
+  return out;
+}
+const EXPO_UI = /^@expo\/ui(\/|$)/; // in every build

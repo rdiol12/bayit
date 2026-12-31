@@ -1,0 +1,3 @@
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; font: 20px -apple-system, sans-serif; background: #10131a; color: #eef; }
+canvas { width: min(78vw, 60vh); height: min(78vw, 60vh); }
+button { font: inherit; border: 0; border-radius: 14px; padding: 12px 22px; background: #2a3142; color: inherit; }

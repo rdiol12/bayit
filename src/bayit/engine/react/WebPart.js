@@ -28,7 +28,18 @@ const Note = ({ style, children }) => (
   </View>
 );
 
+/**
+ * A page the app itself brought (a web app: index.html and its files), whole
+ * in `local`. It needs no internet, and without the permission it can't reach
+ * it: the first thing in the page is a policy that allows nothing from outside.
+ */
+const LOCAL = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:NET; style-src 'unsafe-inline' data: blob:NET; img-src data: blob:NET; font-src data:NET; media-src data: blob:NET; worker-src blob:; connect-src data: blob:NET; frame-src 'none'; form-action 'none'; base-uri 'none'";
+export const localPage = (html, net) =>
+  `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${LOCAL.replace(/NET/g, net ? " https: wss:" : "")}">${html.replace(/^\s*<!doctype[^>]*>/i, "")}`;
+export const mayLeaveLocal = (url) => /^(about:|data:)/i.test(String(url || ""));
+
 export default function AppWebView(props) {
+  if (typeof props.local === "string") return <LocalPage {...props} />;
   if (!props.allowNet) return <Note style={props.style}>{t("הדף צריך אינטרנט. אפשר לאשר לאפליקציה הזו גישה לאינטרנט ב\"האפליקציות שלי\".")}</Note>;
   const source = cleanPageSource(props.source);
   if (!source) return <Note style={props.style}>{props.source?.uri ? t("כתובת לא תקינה: {0}", String(props.source.uri).slice(0, 80)) : ""}</Note>;
@@ -40,7 +51,19 @@ export default function AppWebView(props) {
   return <Page {...props} source={source} WebView={WebView} />;
 }
 
-function Page({ WebView, source, commands, style, ...p }) {
+function LocalPage({ local, allowNet, ...p }) {
+  // As it was when the page opened: allowing the internet later must not start it again.
+  const html = useRef(null);
+  if (html.current === null || html.current.of !== local) html.current = { of: local, text: localPage(local, allowNet === true) };
+  let WebView = null;
+  try {
+    WebView = require("react-native-webview").WebView;
+  } catch {}
+  if (!WebView) return <View style={p.style} />;
+  return <Page {...p} own source={{ html: html.current.text }} WebView={WebView} allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} />;
+}
+
+function Page({ WebView, source, own, commands, style, ...p }) {
   const web = useRef(null);
   // Asked before this page was here: it isn't for this one.
   const done = useRef(commands?.length ? commands[commands.length - 1].n : 0);
@@ -71,7 +94,12 @@ function Page({ WebView, source, commands, style, ...p }) {
       mediaCapturePermissionGrantType="deny"
       javaScriptCanOpenWindowsAutomatically={false}
       originWhitelist={["*"]}
-      onShouldStartLoadWithRequest={(req) => mayLoad(req.url)}
+      onShouldStartLoadWithRequest={(req) => {
+        if (!own) return mayLoad(req.url);
+        // A link in the app's own page opens in the phone's browser, when it is tapped.
+        if (/^https?:\/\//i.test(req.url) && req.navigationType === "click") Linking.openURL(req.url).catch(() => {});
+        return mayLeaveLocal(req.url);
+      }}
       onOpenWindow={(e) => {
         // A link that asks for a window of its own: the app's, or the phone's browser.
         if (p.onOpenWindow) p.onOpenWindow(e.nativeEvent);

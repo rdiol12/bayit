@@ -96,4 +96,4 @@ export async function restoreAppDbs(map) {
 
 /** Does this app's code use a database (db or useQuery from salaryapp)? */
 export const usesAppDb = (code, modules = []) =>
-  [code, ...(modules || []).map((m) => m?.code)].some((c) => typeof c === "string" && /\b(useQuery|db)\b/.test(c) && /salaryapp/.test(c));
+  [code, ...(modules || []).map((m) => m?.code)].some((c) => typeof c === "string" && ((/\b(useQuery|db)\b/.test(c) && /salaryapp/.test(c)) || /["']expo-sqlite["']/.test(c)));

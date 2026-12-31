@@ -39,7 +39,7 @@ export const ANSWER_SCHEMA = {
   additionalProperties: false,
 };
 
-const LANG_NAMES = { js: "JavaScript", ts: "TypeScript", jsx: "React (JSX)", python: "Python (MicroPython)", lua: "Lua", html: "HTML" };
+const LANG_NAMES = { js: "JavaScript", ts: "TypeScript", jsx: "React (JSX)", python: "Python (MicroPython)", lua: "Lua", ruby: "Ruby", css: "CSS", html: "HTML" };
 
 /**
  * The request as { system, user } text. `active` is the open file

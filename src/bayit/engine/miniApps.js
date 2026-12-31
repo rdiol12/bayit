@@ -20,6 +20,8 @@ import { cleanSplash } from "./appSplash.js";
 import { validateLayout, LAYOUT_SCHEMA_VERSION } from "./layout.js";
 import { PROVIDED } from "./packages.js";
 import { cleanWidget } from "./appWidgets.js";
+import { windColors } from "./scripts/langs/windKit.js";
+import { findProject, projectParts, cleanPaths, publicEnv } from "./projectFiles.js";
 import { cleanActions, cleanReceives } from "./appSystem.js";
 
 export const MINI_APP_FILE_KIND = "miniapp";
@@ -33,7 +35,7 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 const clean = (s, max = 40) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 /** A new mini app with one empty page. */
-export function createMiniApp({ name, emoji, color, now = Date.now(), react = null } = {}) {
+export function createMiniApp({ name, emoji, color, now = Date.now(), react = null, lang = "jsx" } = {}) {
   const id = `m${now.toString(36)}`;
   const pageId = "home";
   return {
@@ -56,7 +58,7 @@ export function createMiniApp({ name, emoji, color, now = Date.now(), react = nu
             children: [
               typeof react === "string"
                 ? // A React app: one screen that fills the page, drawn by its code.
-                  { id: `${id}-react`, type: "react", props: { code: react, height: 0, lang: "jsx" } }
+                  { id: `${id}-react`, type: "react", props: { code: react, height: 0, lang } }
                 : {
                     id: `${id}-hello`,
                     type: "text",
@@ -151,7 +153,6 @@ export function miniAppIdFromUrl(url) {
 
 // ---- Sharing as a file -----------------------------------------------------
 
-const some = (v) => !!v && Object.keys(v).length > 0;
 
 /** A file with the mini app's design (pages, scripts), without its data. */
 export function buildMiniAppFile(app) {
@@ -168,10 +169,8 @@ export function buildMiniAppFile(app) {
       theme: app.theme || null,
       behavior: app.behavior || null,
       modules: Array.isArray(app.modules) ? app.modules : [],
-      // The packages it asks for (its package.json) and the fixes for them.
-      ...(some(app.packages) ? { packages: app.packages } : {}),
-      ...(some(app.nativePackages) ? { nativePackages: app.nativePackages } : {}),
-      ...(some(app.patches) ? { patches: app.patches } : {}),
+      // The packages it uses, by name, version and signature (not their files): see appInstall.js.
+      ...cleanNeeds(app),
       ...(app.widget ? { widget: app.widget } : {}),
       ...(cleanSplash(app.splash) ? { splash: cleanSplash(app.splash) } : {}),
       // Siri / Shortcuts actions and what it takes from the share menu (appSystem.js).
@@ -197,6 +196,46 @@ export function cleanManifest(m) {
     const name = String(n).toLowerCase();
     if (PKG_NAME.test(name) && name.length <= 214 && typeof r === "string" && r.length <= 60 && /^[\w.^~<>=*|\s-]+$/.test(r)) out[name] = r.trim() || "latest";
   }
+  return out;
+}
+const PY_FILES = /^https:\/\/(files\.pythonhosted\.org\/packages\/|cdn\.jsdelivr\.net\/pyodide\/v[\d.]+\/full\/)[\w./%+-]+$/;
+/** Python packages: { name: range }, as in cleanManifest. */
+export function cleanPyPackages(m) {
+  const out = {};
+  if (isObject(m)) for (const [n, r] of Object.entries(m)) if (/^[a-z0-9][a-z0-9-]{0,99}$/.test(n) && typeof r === "string" && r.length <= 80 && /^[\w.<>=!~*,+-]*$/.test(r)) out[n] = r || "latest";
+  return out;
+}
+/** The exact files an app's packages came from (appInstall.js), or null. A file is only ever taken by its hash. */
+export function cleanPackageLock(lock) {
+  if (!isObject(lock)) return null;
+  const out = {};
+  if (isObject(lock.npm)) {
+    out.npm = {};
+    for (const [k, v] of Object.entries(lock.npm).slice(0, 500)) {
+      if (PKG_NAME.test(k.replace(/(.)@[\w.+-]+$/, "$1")) && Array.isArray(v) && /^[\w.+-]{1,60}$/.test(v[0]) && /^sha512-[A-Za-z0-9+/=]{80,100}$/.test(v[1])) out.npm[k] = [v[0], v[1]];
+    }
+  }
+  if (isObject(lock.py)) {
+    out.py = {};
+    for (const [n, p] of Object.entries(lock.py).slice(0, 300)) {
+      if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(n) || !isObject(p) || !/^[0-9a-f]{64}$/.test(p.sha256) || !PY_FILES.test(p.url) || !/^[\w.+-]{1,200}\.whl$/.test(p.file) || !/^[\w.+!-]{1,60}$/.test(p.version)) continue;
+      out.py[n] = { version: p.version, file: p.file, url: p.url, sha256: p.sha256, size: Number(p.size) || 0, deps: (Array.isArray(p.deps) ? p.deps : []).filter((d) => /^[a-z0-9][a-z0-9-]{0,99}$/.test(d)), user: p.user === true, ...(p.lock === true ? { lock: true } : {}) };
+    }
+  }
+  return out.npm || out.py ? out : null;
+}
+/** What an app needs from outside, checked, for a file of it: only the parts that are there. */
+export function cleanNeeds(src) {
+  const out = {};
+  const put = (k, v) => v && Object.keys(v).length && (out[k] = v);
+  put("packages", cleanManifest(src.packages));
+  put("nativePackages", cleanManifest(src.nativePackages));
+  put("patches", cleanPatches(src.patches));
+  put("pyPackages", cleanPyPackages(src.pyPackages));
+  put("packageLock", cleanPackageLock(src.packageLock));
+  if (src.pyFull === true) out.pyFull = true;
+  // Where each code file was in the project it came from (projectFiles.js).
+  put("paths", cleanPaths(src.paths));
   return out;
 }
 /** [{ name, text }] patch files (patch-package style). */
@@ -245,9 +284,10 @@ export function parseMiniAppFile(text, isKnownType, now = Date.now()) {
       theme: isObject(src.theme) ? src.theme : null,
       behavior: isObject(src.behavior) ? src.behavior : null,
       modules,
-      packages: cleanManifest(src.packages),
-      nativePackages: cleanManifest(src.nativePackages),
-      patches: cleanPatches(src.patches),
+      packages: {},
+      nativePackages: {},
+      patches: [],
+      ...cleanNeeds(src),
       // Its home screen widget (appWidgets.js), checked like everything else.
       ...(cleanWidget(src.widget) ? { widget: cleanWidget(src.widget) } : {}),
       ...(cleanSplash(src.splash) ? { splash: cleanSplash(src.splash) } : {}),
@@ -352,12 +392,19 @@ export const CODE_LANGS = [
   { id: "ts", label: "TypeScript", ext: "ts" },
   { id: "python", label: "Python", ext: "py" },
   { id: "lua", label: "Lua", ext: "lua" },
+  { id: "ruby", label: "Ruby", ext: "rb" },
+  { id: "html", label: "HTML", ext: "html" },
+  { id: "css", label: "CSS", ext: "css" },
   { id: "jsx", label: "React", ext: "jsx" },
 ];
+/** Languages a whole app (its screen too) can be written in. */
+export const APP_LANGS = ["jsx", "python", "lua", "ruby", "html"];
 export const langLabel = (id) => (CODE_LANGS.find((l) => l.id === id) || CODE_LANGS[0]).label;
 export const langFromFileName = (name) => {
   const ext = String(name).split(".").pop().toLowerCase();
   if (ext === "tsx") return "jsx";
+  if (ext === "htm") return "html";
+  if (ext === "mjs") return "js";
   return (CODE_LANGS.find((l) => l.ext === ext) || {}).id || null;
 };
 /** A module name usable in api.require("name"): letters, digits, _ and -. */
@@ -378,8 +425,11 @@ export const removeModule = (app, name) => ({ ...app, modules: (app.modules || [
 export const EXAMPLE_MODULES = {
   js: "// api.require(\"{name}\") נותן את מה שבתוך module.exports\nmodule.exports.perHour = (net, hours) => (hours ? Math.round(net / hours) : 0);\n",
   ts: "// TypeScript: הסוגים נבדקים בתחביר ומוסרים לפני ההרצה\nexport function perHour(net: number, hours: number): number {\n  return hours ? Math.round(net / hours) : 0;\n}\n",
-  python: "# api.require(\"{name}\") נותן את מה שהקוד מחזיר בסוף (משתנה result)\ndef per_hour(net, hours):\n    return round(net / hours) if hours else 0\n\nresult = {\"per_hour\": per_hour}\n",
+  python: "# לקוד Python אחר: from {name} import per_hour\n# ל-JavaScript, api.require(\"{name}\") נותן את המשתנה result (ערכים, לא פונקציות)\ndef per_hour(net, hours):\n    return round(net / hours) if hours else 0\n\nresult = {\"goal\": 60}\n",
+  ruby: "# לאפליקציית Ruby: require \"{name}\"\ndef per_hour(net, hours)\n  hours.zero? ? 0 : (net / hours).round\nend\n",
   jsx: "// רכיב React: import {name} from \"./{name}\"\nimport { View, Text } from \"react-native\";\n\nexport default function {name}({ title, value }) {\n  return (\n    <View style={{ padding: 12, borderRadius: 12, backgroundColor: \"#F2F2F7\" }}>\n      <Text style={{ color: \"#8E8E93\" }}>{title}</Text>\n      <Text style={{ fontSize: 24, fontWeight: \"700\" }}>{value}</Text>\n    </View>\n  );\n}\n",
+  html: "<h1>{name}</h1>\n",
+  css: "body { font-family: -apple-system, system-ui, sans-serif; margin: 20px; }\n",
   lua: "-- api.require(\"{name}\") נותן את מה שהקוד מחזיר (return)\nlocal M = {}\nfunction M.per_hour(net, hours)\n  if hours == 0 then return 0 end\n  return math.floor(net / hours + 0.5)\nend\nreturn M\n",
 };
 
@@ -387,6 +437,53 @@ export const EXAMPLE_MODULES = {
 
 const baseName = (path) => String(path || "").split("/").pop();
 const MAIN_FILE = /^(app|index|main)\.(jsx|tsx)$/i;
+// main.py, app.lua, main.rb: a whole app in that language when it has a view().
+const MAIN_LANG_FILE = /^((app|index|main)\.(py|lua|rb)|index\.html?)$/i;
+const HAS_VIEW = /^[ \t]*(def[ \t]+view\b|(local[ \t]+)?function[ \t]+view\b|view[ \t]*=)/m;
+
+/**
+ * A web app out of index.html and the files next to it: CSS and JavaScript as
+ * its code files (app.css and app.js are app_css and app), and its pictures
+ * and sounds in one, "pictures", by their paths from the page.
+ */
+function webApp(index, code, files, { name, now }) {
+  const text = String(index.text ?? "");
+  const title = clean((text.match(/<title[^>]*>([^<]*)</i) || [])[1]);
+  const dir = index.name.slice(0, index.name.length - baseName(index.name).length);
+  const from = (n) => (n.startsWith(dir) ? n.slice(dir.length) : n);
+  let app = createMiniApp({ name: name || title || "אפליקציה חדשה", now, react: text, lang: "html" });
+  const taken = new Set(code.map((f) => cleanModuleName(baseName(f.name))).filter((n, i, all) => all.indexOf(n) !== i));
+  for (const f of code) {
+    const n = cleanModuleName(baseName(f.name));
+    app = setModule(app, { name: taken.has(n) && f.lang !== "js" ? `${n}_${CODE_LANGS.find((l) => l.id === f.lang).ext}` : n, lang: f.lang, code: String(f.text ?? "") });
+  }
+  const pictures = Object.fromEntries((files || []).filter((f) => typeof f.dataUri === "string").map((f) => [from(f.name), f.dataUri]));
+  if (Object.keys(pictures).length) app = setModule(app, { name: "pictures", lang: "js", code: `// ${Object.keys(pictures).length} files\nmodule.exports = ${JSON.stringify(pictures, null, 1)};\n` });
+  return app;
+}
+
+/** A whole project (folders, package.json) as one app. */
+function appOfProject(project, all, { name, now }) {
+  const parts = projectParts(project, { nameOf: cleanModuleName });
+  const cfg = all.map((f) => (/(^|\/)app\.json$/.test(f.name) ? f : null)).filter(Boolean).sort((a, b) => a.name.length - b.name.length)[0];
+  let title = "";
+  let config = null;
+  try {
+    const j = JSON.parse(cfg.text);
+    config = j.expo && typeof j.expo === "object" ? j.expo : j;
+    title = clean(j.expo?.name || j.displayName || j.name);
+  } catch {}
+  const app = createMiniApp({ name: title || name || clean(project.name) || "אפליקציה חדשה", now, react: parts.code, lang: parts.lang });
+  const patches = cleanPatches(all.filter((f) => /\.(patch|diff)$/i.test(f.name)).map((f) => ({ name: baseName(f.name), text: String(f.text ?? "") })));
+  return {
+    ...app,
+    modules: parts.modules,
+    paths: cleanPaths({ files: parts.paths, aliases: parts.aliases, router: parts.router, env: publicEnv(all.filter((f) => /(^|\/)\.env(\.[\w.]+)?$/.test(f.name))), config, wind: /"(nativewind|uniwind|react-native-css|tailwindcss|twrnc)"/.test(JSON.stringify(project.pkg || {})) ? windColors(all) : null }),
+    packages: project.pkg ? manifestFromPackageJson(JSON.stringify(project.pkg)) || {} : {},
+    ...(Object.keys(parts.requirements).length ? { pyPackages: cleanPyPackages(parts.requirements), pyFull: true } : {}),
+    ...(patches.length ? { patches } : {}),
+  };
+}
 
 /**
  * Turns files into new mini apps. `files` is [{ name, text }] (a path for
@@ -397,6 +494,9 @@ const MAIN_FILE = /^(app|index|main)\.(jsx|tsx)$/i;
  * Returns { apps, modules (code files nobody took), problems: [{ file, message }] }.
  */
 export function appsFromFiles(files, { name, isKnownType, now = Date.now() } = {}) {
+  const project = findProject(files);
+  files = (files || []).filter((f) => project || !/(^|\/)\.env[\w.]*$/.test(f.name));
+  if (project) return { apps: [appOfProject(project, files, { name, now })], modules: [], problems: [], packages: null, patches: [] };
   const apps = [];
   const problems = [];
   const code = [];
@@ -444,6 +544,20 @@ export function appsFromFiles(files, { name, isKnownType, now = Date.now() } = {
       app = code.filter((f) => f !== main).reduce((a, f) => setModule(a, toModule(f)), app);
       apps.push(app);
       rest = [];
+    } else {
+      const page = code.filter((f) => f.lang === "html");
+      const index = page.find((f) => /^index\.html?$/i.test(baseName(f.name))) || (page.length === 1 ? page[0] : null);
+      const other = index ? [] : code.filter((f) => APP_LANGS.includes(f.lang) && HAS_VIEW.test(String(f.text ?? "")));
+      const top = other.find((f) => MAIN_LANG_FILE.test(baseName(f.name))) || (other.length === 1 ? other[0] : null);
+      if (index) {
+        apps.push(webApp(index, code.filter((f) => f !== index), files, { name, now }));
+        rest = [];
+      }
+      if (top) {
+        const appName = name || (MAIN_LANG_FILE.test(baseName(top.name)) ? "אפליקציה חדשה" : cleanModuleName(baseName(top.name)));
+        apps.push(code.filter((f) => f !== top).reduce((a, f) => setModule(a, toModule(f)), createMiniApp({ name: appName, now, react: String(top.text ?? ""), lang: top.lang })));
+        rest = [];
+      }
     }
   }
   if ((manifest || patches.length) && apps.length === 1) {
@@ -483,19 +597,26 @@ const reactMain = (layout) => {
 export function planAppUpdate(app, files, { isKnownType } = {}) {
   const code = (files || []).filter((f) => langFromFileName(f.name));
   const read = appsFromFiles(files, { name: app.name, isKnownType });
-  const hasAppFile = (files || []).some((f) => /\.json$/i.test(f.name) && !/(^|\/)package\.json$/i.test(f.name));
+  const hasAppFile = !findProject(files) && (files || []).some((f) => /\.json$/i.test(f.name) && !/(^|\/)package\.json$/i.test(f.name));
   if (read.problems.length) return { problem: read.problems[0].message };
   if (hasAppFile && read.apps.length !== 1) return { problem: "יש בקבצים יותר מאפליקציה אחת" };
 
   let next = app;
-  if (hasAppFile) {
+  const project = !hasAppFile && findProject(files);
+  if (project) {
+    // The whole project again: all its files, where they are now.
+    const [from] = read.apps;
+    next = { ...app, modules: from.modules, paths: from.paths, layout: from.layout, tabsShown: from.tabsShown, packages: from.packages, ...(from.pyPackages ? { pyPackages: from.pyPackages, pyFull: true } : {}) };
+  } else if (hasAppFile) {
     const [from] = read.apps;
     next = { ...app, modules: from.modules };
     if (screensOf(from.layout) !== screensOf(app.layout)) next = { ...next, layout: from.layout, tabsShown: { ...from.tabsShown, ...app.tabsShown } };
   } else {
     for (const f of code) {
       const name = cleanModuleName(baseName(f.name));
-      const main = MAIN_FILE.test(baseName(f.name)) && !(app.modules || []).some((m) => m.name === name) ? reactMain(next.layout) : null;
+      const other = reactMain(next.layout)?.props?.lang;
+      const isMain = MAIN_FILE.test(baseName(f.name)) || (MAIN_LANG_FILE.test(baseName(f.name)) && other === langFromFileName(f.name));
+      const main = isMain && !(app.modules || []).some((m) => m.name === name) ? reactMain(next.layout) : null;
       if (main) {
         const layout = JSON.parse(JSON.stringify(next.layout));
         reactMain(layout).props.code = String(f.text ?? "");
@@ -506,8 +627,13 @@ export function planAppUpdate(app, files, { isKnownType } = {}) {
   const packages = read.packages || (hasAppFile && Object.keys(read.apps[0].packages || {}).length ? read.apps[0].packages : null);
   if (packages) next = { ...next, packages: { ...(app.packages || {}), ...packages } };
   const patches = hasAppFile ? read.apps[0].patches || [] : read.patches;
+  if (hasAppFile) {
+    // Its Python packages, and the exact files of all of them.
+    const { pyPackages, pyFull, packageLock, paths } = read.apps[0];
+    next = { ...next, paths: paths || undefined, ...(pyPackages ? { pyPackages } : {}), ...(pyFull ? { pyFull } : {}), ...(packageLock ? { packageLock } : {}) };
+  }
   if (patches.length) next = { ...next, patches: cleanPatches([...(app.patches || []).filter((p) => !patches.some((q) => q.name === p.name)), ...patches]) };
-  if (!hasAppFile && !code.length && !packages && !patches.length) return { problem: "לא נמצאה אפליקציה בקבצים" };
+  if (!hasAppFile && !project && !code.length && !packages && !patches.length) return { problem: "לא נמצאה אפליקציה בקבצים" };
 
   const before = new Map((app.modules || []).map((m) => [m.name, m]));
   const after = new Map((next.modules || []).map((m) => [m.name, m]));
@@ -519,7 +645,7 @@ export function planAppUpdate(app, files, { isKnownType } = {}) {
     added: names.filter((n) => !before.has(n)),
     removed: [...before.keys()].filter((n) => !after.has(n)),
     screens: screensOf(next.layout) !== screensOf(app.layout),
-    packages: JSON.stringify([next.packages || {}, next.patches || []]) !== JSON.stringify([app.packages || {}, app.patches || []]),
+    packages: JSON.stringify([next.packages || {}, next.patches || [], next.pyPackages || {}, next.packageLock || {}]) !== JSON.stringify([app.packages || {}, app.patches || [], app.pyPackages || {}, app.packageLock || {}]),
   };
 }
 

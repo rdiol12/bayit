@@ -16,6 +16,7 @@ import Ionicons from "../../../shared/i18n/Ionicons";
 import { t } from "../../../shared/i18n";
 import { MONO } from "../../../shared/monoFont.js";
 import { runCommand, completeLine } from "../shell.js";
+import { packageTools } from "../appInstall.js";
 import { appendText, shellKind, routeCommand, runNative, sendInput, stopNative, nativeCommands, virtualCwd, shortPath } from "../nativeShell.js";
 import { appFolderOf, writeAppFolder, readAppModules } from "../miniAppFiles.js";
 
@@ -67,6 +68,7 @@ export default function ShellPanel({ app, onChange, host, onOpen, c, onClose }) 
     data: {},
     open: onOpen,
     history,
+    ...packageTools(() => appRef.current, (patch) => onChange({ ...appRef.current, ...patch })),
   });
 
   const runBayit = async (line) => {

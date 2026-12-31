@@ -35,13 +35,13 @@ import {
   miniAppLink,
 } from "./miniApps.js";
 import { FONTS, THEME_COLORS, cleanTheme, themeOverrideOf } from "./miniAppTheme.js";
-import { shareMiniAppFile, pickTextFiles, pickPackageFiles, MINI_APPS_DIR } from "./miniAppFiles.js";
-import { installPackage, installManifest, removePackage, parsePatches, missingFrom, npmGetter, parseSpec, sizeOf, NeedsBuildError, buildListText } from "./packages.js";
-import { nativeVersions } from "./native/nativeBridge.js";
+import { shareMiniAppFile, pickTextFiles, MINI_APPS_DIR } from "./miniAppFiles.js";
+import PackagesCard from "./PackagesCard.js";
+import { APP_PERMISSIONS } from "./phoneKit.js";
+import { STARTERS } from "./scripts/langs/starters.js";
 import { pluginsSupported, pluginsUnsupportedReason, listPlugins, installPluginFile, removePlugin, pluginSignature, loadPlugin, callPlugin } from "./native/pluginStore.js";
 import { pickPluginFiles } from "./miniAppFiles.js";
-import { loadAppPackages, saveAppPackages, packageList } from "./appPackages.js";
-import { cleanPatches, planAppUpdate } from "./miniApps.js";
+import { planAppUpdate } from "./miniApps.js";
 import { AppQrModal, AppScanModal } from "./editor/AppQr.js";
 import {
   addToHomeScreen,
@@ -366,228 +366,6 @@ export function importPicked(picked, { intoApp = false, now = Date.now() } = {})
   return { apps, modules, problems };
 }
 
-// ---------- npm packages ----------
-
-/**
- * The app's packages: install from npm (only when the user taps), from a
- * .tgz file, everything its package.json lists, and patch files.
- * The files are saved right away; the list (the app's package.json) is
- * saved on the app with onChange.
- */
-function PackagesCard({ app, onChange }) {
-  const [pkgs, setPkgs] = useState(null);
-  const [spec, setSpec] = useState("");
-  const [busy, setBusy] = useState(null);
-  const [note, setNote] = useState(null);
-  useEffect(() => {
-    let live = true;
-    loadAppPackages(app.id).then((p) => live && setPkgs(p));
-    return () => {
-      live = false;
-    };
-  }, [app.id]);
-  const manifest = app.packages || {};
-  const patches = app.patches || [];
-  const native = useMemo(() => nativeVersions(), []);
-  // Packages with Swift / Kotlin this app needs: they come with a build.
-  const nativeWanted = app.nativePackages || {};
-  const waiting = Object.fromEntries(Object.entries(nativeWanted).filter(([n]) => !native[n]));
-  const missing = pkgs ? missingFrom(manifest, pkgs, native) : [];
-  const addNative = (more) => onChange({ nativePackages: { ...nativeWanted, ...more } });
-  const copyBuildList = async () => {
-    const text = buildListText(waiting);
-    try {
-      await require("expo-clipboard").setStringAsync(text);
-      setNote({ ok: t("הועתק: {0}. מדביקים בתיבה native_packages כשמתחילים בנייה.", text) });
-    } catch (e) {
-      setNote({ ok: text });
-    }
-  };
-  const get = npmGetter((url, o) => fetch(url, o));
-  const patchMap = () => parsePatches(patches.map((p) => p.text));
-
-  const finish = async (next, nextManifest, message, nextPatches = patches) => {
-    await saveAppPackages(app.id, next);
-    setPkgs(next);
-    onChange({ packages: nextManifest, patches: nextPatches, packagesAt: Date.now() });
-    setNote(message);
-  };
-  const run = async (label, fn) => {
-    setBusy(label);
-    setNote(null);
-    try {
-      await fn();
-    } catch (e) {
-      setNote({ error: String(e?.message || e) });
-    } finally {
-      setBusy(null);
-    }
-  };
-  const install = () =>
-    run(spec, async () => {
-      const { name, range } = parseSpec(spec);
-      let r;
-      try {
-        r = await installPackage(spec, pkgs, get, null, { patches: patchMap(), native });
-      } catch (e) {
-        if (!(e instanceof NeedsBuildError)) throw e;
-        setSpec("");
-        addNative({ [e.pkg || name]: e.pkg === name ? range : e.range || "latest" });
-        setNote({ ok: t("ל-{0} יש קוד Swift/Kotlin, אז היא נוספה לרשימה של הבנייה הבאה.", e.pkg || name) });
-        return;
-      }
-      if (r.native) {
-        setSpec("");
-        addNative({ [name]: range });
-        setNote({ ok: t("{0} כבר בגרסה הזו של בית ({1})", name, r.native) });
-        return;
-      }
-      const version = r.packages[r.name].version;
-      setSpec("");
-      await finish(r.packages, { ...manifest, [name]: range === "latest" ? `^${version}` : range }, { ok: t("{0} {1} הותקנה. מעכשיו עובד גם בלי אינטרנט.", name, version) });
-    });
-  const installAll = () =>
-    run("all", async () => {
-      const r = await installManifest(manifest, pkgs, get, { patches: patchMap(), native });
-      const nb = Object.keys(r.needsBuild).length ? { ...nativeWanted, ...r.needsBuild } : nativeWanted;
-      await saveAppPackages(app.id, r.packages);
-      setPkgs(r.packages);
-      onChange({ packages: manifest, patches, nativePackages: nb, packagesAt: Date.now() });
-      setNote(
-        r.failed.length
-          ? { error: r.failed.map((f) => `${f.name}: ${f.error}`).join("\n") }
-          : { ok: Object.keys(r.needsBuild).length ? t("הותקן. {0} נוספו לרשימה של הבנייה הבאה.", Object.keys(r.needsBuild).join(", ")) : t("כל החבילות הותקנו") },
-      );
-    });
-  const fromFiles = () =>
-    run("file", async () => {
-      const files = await pickPackageFiles();
-      let next = pkgs;
-      let nextManifest = manifest;
-      let nextPatches = patches;
-      const done = [];
-      for (const f of files.filter((x) => x.text !== undefined)) {
-        parsePatches([f.text]); // says now if it isn't a patch for a package
-        nextPatches = cleanPatches([...nextPatches.filter((p) => p.name !== f.name), { name: f.name, text: f.text }]);
-        done.push(f.name);
-      }
-      for (const f of files.filter((x) => x.bytes)) {
-        const r = await installPackage(null, next, get, { bytes: f.bytes }, { patches: parsePatches(nextPatches.map((p) => p.text)) });
-        next = r.packages;
-        nextManifest = { ...nextManifest, [r.name]: r.packages[r.name].version };
-        done.push(`${r.name} ${r.packages[r.name].version}`);
-      }
-      if (!done.length) throw new Error(t("בוחרים קובץ ‎.tgz (חבילה) או ‎.patch (תיקון)"));
-      await finish(next, nextManifest, { ok: t("נוסף: {0}", done.join(", ")) }, nextPatches);
-    });
-  const remove = (name) =>
-    run(name, async () => {
-      const m = { ...manifest };
-      delete m[name];
-      await finish(removePackage(pkgs, name), m, null);
-    });
-  const removePatch = (name) => onChange({ patches: patches.filter((p) => p.name !== name), packagesAt: Date.now() });
-
-  const list = packageList(pkgs).filter((p) => p.user || !manifest[p.name]);
-  const users = list.filter((p) => p.user);
-  const deps = list.length - users.length;
-  return (
-    <>
-      <Text style={styles.groupTitle}>{t("חבילות")}</Text>
-      <Text style={styles.hint}>
-        {t("חבילות מ-npm, כמו ב-package.json. בית מוריד רק כשלוחצים \"התקנה\", מקמפל לבד, ואחר כך הכל עובד בלי אינטרנט. חבילה עם קוד Swift או Kotlin נכנסת לרשימה של הבנייה הבאה: מעתיקים את הרשימה לתיבה native_packages כשמתחילים בנייה.")}
-      </Text>
-      <View style={styles.card}>
-        {Object.entries(manifest).map(([name, range]) => {
-          const have = pkgs?.[name];
-          return (
-            <Row
-              key={name}
-              icon="cube-outline"
-              label={name}
-              sub={have ? t("{0} מותקנת (ביקשה {1})", have.version, range) : t("לא מותקנת (ביקשה {0})", range)}
-              color={have ? undefined : T.red}
-              right={
-                <TouchableOpacity onPress={() => remove(name)} hitSlop={8} accessibilityLabel={t("הסרת {0}", name)}>
-                  <Ionicons name="close-circle" size={20} color={T.textMuted} />
-                </TouchableOpacity>
-              }
-            />
-          );
-        })}
-        {Object.entries(nativeWanted).map(([name, range]) => (
-          <Row
-            key={`n-${name}`}
-            icon="hardware-chip-outline"
-            label={name}
-            sub={native[name] ? t("Swift/Kotlin: בגרסה הזו ({0})", native[name]) : t("Swift/Kotlin: מחכה לבנייה הבאה (ביקשה {0})", range)}
-            color={native[name] ? undefined : T.orange || T.red}
-            right={
-              <TouchableOpacity
-                onPress={() => {
-                  const n = { ...nativeWanted };
-                  delete n[name];
-                  onChange({ nativePackages: n });
-                }}
-                hitSlop={8}
-                accessibilityLabel={t("הסרת {0}", name)}
-              >
-                <Ionicons name="close-circle" size={20} color={T.textMuted} />
-              </TouchableOpacity>
-            }
-          />
-        ))}
-        {Object.keys(waiting).length ? (
-          <Row icon="copy-outline" color={T.accent} label={t("העתקת הרשימה לבנייה ({0})", Object.keys(waiting).length)} onPress={copyBuildList} />
-        ) : null}
-        {deps > 0 ? <Row icon="git-branch-outline" label={t("ועוד {0} חבילות שהן צריכות", deps)} sub={t("{0} KB בסך הכל", Math.round(sizeOf(pkgs) / 1024))} /> : null}
-        {missing.length ? (
-          <Row icon="cloud-download-outline" color={T.accent} label={busy === "all" ? t("מתקין…") : t("התקנת מה שחסר ({0})", missing.length)} onPress={busy ? undefined : installAll} />
-        ) : null}
-        <View style={[flip({ flexDirection: "row-reverse", alignItems: "center", gap: 8 }), { padding: 12 }]}>
-          <TextInput
-            style={[styles.input, { flex: 1, minWidth: 0, textAlign: "left" }]}
-            value={spec}
-            onChangeText={setSpec}
-            placeholder="date-fns@^4"
-            placeholderTextColor={T.textPlaceholder}
-            autoCapitalize="none"
-            autoCorrect={false}
-            onSubmitEditing={() => spec.trim() && !busy && install()}
-            accessibilityLabel={t("שם החבילה")}
-          />
-          <TouchableOpacity style={[styles.smallBtn, { paddingHorizontal: 14, flexShrink: 0 }, (!spec.trim() || busy) && { opacity: 0.5 }]} onPress={() => spec.trim() && !busy && install()}>
-            <Ionicons name="download-outline" size={16} color="#fff" />
-            <Text style={styles.smallBtnText}>{busy && busy !== "all" && busy !== "file" ? t("מתקין…") : t("התקנה")}</Text>
-          </TouchableOpacity>
-        </View>
-        {patches.map((p) => (
-          <Row
-            key={p.name}
-            icon="bandage-outline"
-            label={p.name}
-            sub={t("תיקון לחבילות: {0}", Object.keys(safePatches(p.text)).join(", ") || "?")}
-            right={
-              <TouchableOpacity onPress={() => removePatch(p.name)} hitSlop={8} accessibilityLabel={t("הסרת {0}", p.name)}>
-                <Ionicons name="close-circle" size={20} color={T.textMuted} />
-              </TouchableOpacity>
-            }
-          />
-        ))}
-        <Row icon="folder-open-outline" label={busy === "file" ? t("מתקין…") : t("מקובץ: חבילה (.tgz) או תיקון (.patch)")} onPress={busy ? undefined : fromFiles} last />
-      </View>
-      {note ? <Text style={[styles.hint, { color: note.error ? T.red : T.green, marginTop: 6 }]}>{note.error || note.ok}</Text> : null}
-    </>
-  );
-}
-const safePatches = (text) => {
-  try {
-    return parsePatches([text]);
-  } catch (e) {
-    return {};
-  }
-};
-
 // ---------- compiled plugins (Swift / Kotlin) ----------
 
 /**
@@ -796,6 +574,7 @@ function AppDetail({ draft, setDraft, dirty, onSave, onUpdate, onDelete, onOpen,
   const [moduleOpen, setModuleOpen] = useState(null); // module being edited, or {new:true}
   const [codeOpen, setCodeOpen] = useState(false); // the code workspace (all the app's files)
   const [qrOpen, setQrOpen] = useState(false); // the app as a QR code, being shown
+  const asked = Object.keys(APP_PERMISSIONS).filter((k) => typeof draft.permissions?.[k] === "boolean");
   const theme = cleanTheme(draft.theme);
   const behavior = draft.behavior || {};
   const setTheme = (patch) => setDraft({ ...draft, theme: { ...theme, ...patch } });
@@ -1048,8 +827,25 @@ function AppDetail({ draft, setDraft, dirty, onSave, onUpdate, onDelete, onOpen,
               trackColor={{ true: T.accent }}
             />
           }
-          last
+          last={!asked.length}
         />
+        {/* Only what the app asked for: place, camera, contacts and the like (phoneKit.js). */}
+        {asked.map((key, i) => (
+          <Row
+            key={key}
+            icon={APP_PERMISSIONS[key].icon}
+            label={t(APP_PERMISSIONS[key].label)}
+            sub={draft.permissions[key] ? t("מותר") : t("כבוי")}
+            right={
+              <Switch
+                value={draft.permissions[key] === true}
+                onValueChange={(v) => setDraft({ ...draft, permissions: { ...(draft.permissions || {}), [key]: v } })}
+                trackColor={{ true: T.accent }}
+              />
+            }
+            last={i === asked.length - 1}
+          />
+        ))}
       </View>
 
       <Text style={styles.groupTitle}>{t("מודולי קוד")}</Text>
@@ -1225,13 +1021,14 @@ export default function MiniAppsManager({
     ]);
   };
 
-  // react: start from a React screen (code) instead of blocks.
-  const newApp = (react = false) => {
+  // code: start from a screen written in code ("jsx", "python", "lua", "ruby") instead of blocks.
+  const newApp = (code = null) => {
     const app = createMiniApp({
-      name: t(react ? "אפליקציית React" : "אפליקציה חדשה"),
+      name: code && code !== "jsx" ? t("אפליקציית {0}", langLabel(code)) : t(code ? "אפליקציית React" : "אפליקציה חדשה"),
       emoji: MINI_APP_EMOJIS[(apps.length + 1) % MINI_APP_EMOJIS.length],
       color: MINI_APP_COLORS[apps.length % MINI_APP_COLORS.length],
-      react: react ? exampleReact() : null,
+      react: code ? STARTERS[code] || exampleReact() : null,
+      lang: code || undefined,
     });
     app.layout.pages.home.title = t(app.layout.pages.home.title);
     app.layout.pages.home.tabLabel = t(app.layout.pages.home.tabLabel);
@@ -1241,7 +1038,7 @@ export default function MiniAppsManager({
     setDraft(app);
   };
 
-  // Loads app files (shared .salaryapp.json), code files (.js .ts .py .lua
+  // Loads app files (shared .salaryapp.json), code files (.js .ts .py .lua .rb
   // .jsx .tsx) and whole apps in a .zip.
   const openFiles = async () => {
     setMessage(null);
@@ -1308,7 +1105,7 @@ export default function MiniAppsManager({
       onSaveApp(app);
       setDraft(app);
       setMessage(t("{0} עודכנה", app.name));
-      Alert.alert(t("{0} עודכנה", app.name), plan.packages ? t("אם נוספו חבילות, מתקינים אותן למטה, תחת \"חבילות\".") : t("הנתונים שלה וההתחברויות נשארו."), [
+      Alert.alert(t("{0} עודכנה", app.name), plan.packages ? t("אם נוספו חבילות, האפליקציה תציע להתקין אותן כשפותחים אותה.") : t("הנתונים שלה וההתחברויות נשארו."), [
         { text: t("סגירה"), style: "cancel" },
         { text: t("פתיחה"), onPress: () => onOpenApp(app.id) },
       ]);
@@ -1358,7 +1155,7 @@ export default function MiniAppsManager({
               <Text style={styles.done}>{t("חזרה")}</Text>
             </TouchableOpacity>
             <Text style={styles.hint}>
-              {t("אפליקציות לדוגמה, כתובות ב-React. מוסיפים, פותחים, ואפשר לשנות להן את הקוד.")}
+              {t("אפליקציות לדוגמה: ב-React, וגם ב-Python, ב-Lua, ב-Ruby, כדף אינטרנט וכפרויקט שלם. מוסיפים, פותחים, ואפשר לשנות להן את הקוד.")}
             </Text>
             <View style={styles.card}>
               {EXAMPLE_APPS.map((ex, i) => (
@@ -1436,15 +1233,25 @@ export default function MiniAppsManager({
                   </TouchableOpacity>
                 </View>
               ))}
-              <Row icon="add-circle" label={t("אפליקציה חדשה")} onPress={() => newApp(false)} />
-              <Row icon="logo-react" label={t("אפליקציה חדשה בקוד React")} onPress={() => newApp(true)} />
+              <Row icon="add-circle" label={t("אפליקציה חדשה")} onPress={() => newApp()} />
+              <Row icon="logo-react" label={t("אפליקציה חדשה בקוד React")} onPress={() => newApp("jsx")} />
+              <Row
+                icon="logo-python"
+                label={t("אפליקציה חדשה בשפה אחרת")}
+                onPress={() =>
+                  Alert.alert(t("באיזו שפה?"), t("Python ו-Lua כבר בתוך בית. Ruby תורד פעם אחת כשהאפליקציה תיפתח."), [
+                    ...["python", "lua", "ruby"].map((l) => ({ text: langLabel(l), onPress: () => newApp(l) })),
+                    { text: t("ביטול"), style: "cancel" },
+                  ])
+                }
+              />
               <Row icon="sparkles-outline" label={t("דוגמאות מוכנות")} onPress={() => setShowExamples(true)} />
               <Row icon="folder-open-outline" label={t("טעינת קבצים")} onPress={openFiles} />
               {Platform.OS !== "web" ? <Row icon="qr-code-outline" label={t("סריקת קוד QR")} onPress={startScan} /> : null}
               <Row icon="hardware-chip-outline" label={t("תוספים (Swift / Kotlin)")} onPress={() => setShowPlugins(true)} last />
             </View>
             <Text style={styles.hint}>
-              {t("אפשר לטעון קובץ אפליקציה, קובצי קוד (.js .ts .py .lua .jsx .tsx), או קובץ ‎.zip עם App.jsx. אפשר גם לפתוח קובץ כזה מכל אפליקציה אחרת עם \"פתיחה באמצעות בית\".")}
+              {t("אפשר לטעון קובץ אפליקציה, קובצי קוד (.js .ts .py .lua .rb .jsx .tsx), או ‎.zip של פרויקט שלם (Expo, React Native, Python), עם התיקיות והתמונות. חבילות שהוא צריך בית מתקין בלחיצה אחת. אפשר גם לפתוח קובץ כזה מכל אפליקציה אחרת עם \"פתיחה באמצעות בית\".")}
             </Text>
             {MINI_APPS_DIR && Platform.OS === "ios" ? (
               <Text style={styles.hint}>

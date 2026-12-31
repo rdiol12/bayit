@@ -12,7 +12,10 @@ import { keepImage } from "./miniAppFiles.js";
 import { t } from "../../shared/i18n";
 
 export const MAX_RESPONSE = 2 * 1024 * 1024;
+export const MAX_BYTES = 8 * 1024 * 1024;
 export const FETCH_TIMEOUT_MS = 20000;
+/** Words, or bytes that must not be read as words? */
+export const isText = (type) => !type || /^\s*(text\/|application\/([\w.-]+\+)?(json|xml|javascript|x-www-form-urlencoded|graphql|yaml|x-ndjson)|image\/svg)/i.test(type);
 
 const load = (get) => {
   try {
@@ -31,8 +34,11 @@ export function cleanFetchRequest(args = {}) {
   if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) throw new Error(t("כתובת לא תקינה: {0}", method));
   const headers = {};
   for (const [k, v] of Object.entries(args.headers || {})) headers[String(k)] = String(v);
-  const body = args.body == null || method === "GET" || method === "HEAD" ? undefined : String(args.body);
-  return { url, method, headers, body };
+  const none = method === "GET" || method === "HEAD";
+  const body = args.body == null || none ? undefined : String(args.body);
+  // Bytes (a picture, a form with a file) come as base64.
+  const bytes = !none && typeof args.base64 === "string" ? args.base64 : null;
+  return { url, method, headers, body: bytes === null ? body : undefined, ...(bytes === null ? {} : { bytes }) };
 }
 
 /**
@@ -47,14 +53,21 @@ export async function handleAppRequest(kind, args = {}, ctx = {}) {
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       const timer = setTimeout(() => ctrl?.abort(), FETCH_TIMEOUT_MS);
       try {
-        const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal: ctrl?.signal });
-        const text = await res.text();
-        if (text.length > MAX_RESPONSE) throw new Error(t("התשובה גדולה מדי"));
+        const body = req.bytes === undefined ? req.body : Uint8Array.from(globalThis.atob(req.bytes), (c) => c.charCodeAt(0));
+        const res = await fetch(req.url, { method: req.method, headers: req.headers, body, signal: ctrl?.signal });
         const headers = {};
         res.headers?.forEach?.((v, k) => {
           headers[k] = v;
         });
-        return { status: res.status, url: res.url || req.url, headers, text };
+        const out = { status: res.status, ...(res.statusText ? { statusText: res.statusText } : {}), url: res.url || req.url, headers };
+        if (args.bytes === true && !isText(headers["content-type"]) && typeof res.arrayBuffer === "function") {
+          const got = new Uint8Array(await res.arrayBuffer());
+          if (got.length > MAX_BYTES) throw new Error(t("התשובה גדולה מדי"));
+          return { ...out, base64: require("./hash.js").toBase64(got) };
+        }
+        const text = await res.text();
+        if (text.length > MAX_RESPONSE) throw new Error(t("התשובה גדולה מדי"));
+        return { ...out, text };
       } catch (e) {
         if (e?.name === "AbortError") throw new Error(t("אין תשובה מהאינטרנט"));
         throw e;
@@ -64,6 +77,7 @@ export async function handleAppRequest(kind, args = {}, ctx = {}) {
     }
     case "location": {
       const Location = load(() => require("expo-location"));
+      if (ctx.allow && !(await ctx.allow("location"))) throw denied();
       const { granted } = await Location.requestForegroundPermissionsAsync();
       if (!granted) throw denied();
       const p = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -92,6 +106,7 @@ export async function handleAppRequest(kind, args = {}, ctx = {}) {
     }
     case "takePhoto": {
       const ImagePicker = load(() => require("expo-image-picker"));
+      if (ctx.allow && !(await ctx.allow("camera"))) throw denied();
       if (Platform.OS !== "web") {
         const { granted } = await ImagePicker.requestCameraPermissionsAsync();
         if (!granted) throw denied();
@@ -101,7 +116,7 @@ export async function handleAppRequest(kind, args = {}, ctx = {}) {
       return { uri: await keepImage(ctx.appId, r.assets[0].uri) };
     }
     case "pickContact": {
-      const Contacts = load(() => require("expo-contacts"));
+      const Contacts = load(() => require("expo-contacts/legacy"));
       const c = await Contacts.presentContactPickerAsync();
       if (!c) return null;
       return {
@@ -111,7 +126,7 @@ export async function handleAppRequest(kind, args = {}, ctx = {}) {
       };
     }
     case "addToCalendar": {
-      const Calendar = load(() => require("expo-calendar"));
+      const Calendar = load(() => require("expo-calendar/legacy"));
       const start = new Date(args.start || Date.now());
       const end = new Date(args.end || start.getTime() + 60 * 60 * 1000);
       const r = await Calendar.createEventInCalendarAsync({
@@ -131,6 +146,16 @@ export async function handleAppRequest(kind, args = {}, ctx = {}) {
       const Clipboard = load(() => require("expo-clipboard"));
       await Clipboard.setStringAsync(String(args.text ?? ""));
       return true;
+    }
+    // Bayit's own versions of packages with Swift / Kotlin (phoneKit.js).
+    case "phone":
+      return require("./phoneKit.js").phoneRequest(args, ctx);
+    case "dialog":
+      return require("./phoneKit.js").dialogRequest(args);
+    case "view": {
+      // focus(), scrollTo(), measure() and the like, on a part of the app's own screen.
+      const { viewRequest } = require("./react/viewRefs.js");
+      return viewRequest(ctx.views, args, ctx);
     }
     case "plugin": {
       // A compiled plugin (Swift / Kotlin) loaded while SalaryApp runs.

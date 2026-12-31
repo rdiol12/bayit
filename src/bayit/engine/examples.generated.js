@@ -291,5 +291,118 @@ export const EXAMPLE_APPS = [
     "text": "import { useEffect, useState } from \"react\";\nimport { View, Text, Pressable, ScrollView, TextInput, StyleSheet } from \"react-native\";\nimport { useStore, api, Icon, Map } from \"salaryapp\";\n\n// Everything a phone app gets, in one small app:\n// - a real map (asks once for the internet, for the map pictures)\n// - Siri / Shortcuts actions: \"המקום שלי במקומות בבית\"\n// - the share menu: share a link or text from any app to \"בית\", then \"מקומות\"\n// - a badge on the tile (places not visited yet), summed on בית's icon\n// - a Live Activity on the lock screen while on the way somewhere\n\nconst HOME = { latitude: 32.0853, longitude: 34.7818, zoom: 12 };\n\nexport default function App() {\n  const [places, setPlaces] = useStore(\"places\", []);\n  const [trip, setTrip] = useStore(\"trip\", null);\n  const [center, setCenter] = useState(HOME);\n  const [name, setName] = useState(\"\");\n  const [picked, setPicked] = useState(null);\n  const [note, setNote] = useState(\"\");\n\n  // Once: what this app offers the phone.\n  useEffect(() => {\n    api.actions.set([\n      { id: \"here\", title: \"המקום שלי\" },\n      { id: \"arrived\", title: \"הגעתי\" },\n    ]);\n    api.share.accept([\"url\", \"text\"]);\n  }, []);\n\n  // Opened by Siri, a Shortcut or the Live Activity's button.\n  useEffect(() => {\n    api.actions.launched().then((a) => {\n      if (a === \"here\") addHere();\n      if (a === \"arrived\") arrive();\n    });\n    // Things shared to this app from the share menu become places to visit.\n    api.share.received().then((shares) => {\n      const items = shares.flatMap((s) => s.items);\n      if (!items.length) return;\n      const added = items.map((i) => ({ id: Date.now() + Math.random(), title: (i.url || i.text || \"\").slice(0, 60), visited: false }));\n      setPlaces([...added, ...places]);\n      setNote(\"נוסף מתפריט השיתוף\");\n    });\n  }, []);\n\n  // The badge: how many places are still to visit.\n  useEffect(() => {\n    api.badge.set(places.filter((p) => !p.visited).length);\n  }, [places]);\n\n  const addHere = async () => {\n    try {\n      const at = await api.device.location();\n      setCenter({ latitude: at.latitude, longitude: at.longitude, zoom: 15 });\n      setPlaces([{ id: Date.now(), title: \"המקום שלי\", latitude: at.latitude, longitude: at.longitude, visited: true }, ...places]);\n    } catch (e) {\n      setNote(String(e.message || e));\n    }\n  };\n\n  const save = () => {\n    if (!picked) return;\n    setPlaces([{ id: Date.now(), title: name || \"מקום\", latitude: picked.latitude, longitude: picked.longitude, visited: false }, ...places]);\n    setName(\"\");\n    setPicked(null);\n  };\n\n  const go = async (p) => {\n    setTrip({ id: p.id, title: p.title, start: new Date().toISOString() });\n    try {\n      await api.liveActivity.start({\n        title: \"בדרך ל\" + p.title,\n        subtitle: \"מקומות\",\n        timer: { start: new Date() },\n        button: { label: \"הגעתי\", action: \"arrived\" },\n        color: \"#FF9500\",\n      });\n    } catch (e) {\n      setNote(String(e.message || e));\n    }\n  };\n\n  const arrive = () => {\n    api.liveActivity.end();\n    setPlaces((list) => list.map((p) => (trip && p.id === trip.id ? { ...p, visited: true } : p)));\n    setTrip(null);\n  };\n\n  const pins = places.filter((p) => p.latitude != null);\n\n  return (\n    <View style={s.screen}>\n      <Map\n        style={s.map}\n        region={center}\n        markers={pins.map((p) => ({ latitude: p.latitude, longitude: p.longitude, title: p.title, color: p.visited ? \"#34C759\" : \"#FF9500\" }))}\n        onPress={(e) => setPicked(e.nativeEvent.coordinate)}\n        onMarkerPress={(i) => setNote(pins[i].title)}\n      />\n      {picked ? (\n        <View style={s.row}>\n          <TextInput style={s.input} placeholder=\"שם המקום\" value={name} onChangeText={setName} />\n          <Pressable style={s.btn} onPress={save}>\n            <Text style={s.btnText}>שמירה</Text>\n          </Pressable>\n        </View>\n      ) : (\n        <Text style={s.hint}>{note || \"נגיעה במפה מוסיפה מקום. אפשר גם לשתף קישור מכל אפליקציה לבית.\"}</Text>\n      )}\n      {trip ? (\n        <Pressable style={[s.btn, s.trip]} onPress={arrive}>\n          <Icon name=\"flag\" size={18} color=\"#fff\" />\n          <Text style={s.btnText}>הגעתי ל{trip.title}</Text>\n        </Pressable>\n      ) : null}\n      <ScrollView style={{ flex: 1 }}>\n        {places.map((p) => (\n          <View key={p.id} style={s.place}>\n            <Icon name={p.visited ? \"checkmark-circle\" : \"location\"} size={22} color={p.visited ? \"#34C759\" : \"#FF9500\"} />\n            <Text style={s.title} numberOfLines={1}>{p.title}</Text>\n            {!p.visited && !trip ? (\n              <Pressable onPress={() => go(p)} style={s.small}>\n                <Text style={s.smallText}>יוצאים</Text>\n              </Pressable>\n            ) : null}\n            <Pressable onPress={() => setPlaces(places.filter((x) => x.id !== p.id))}>\n              <Icon name=\"trash-outline\" size={20} color=\"#999\" />\n            </Pressable>\n          </View>\n        ))}\n      </ScrollView>\n      <Pressable style={s.btn} onPress={addHere}>\n        <Icon name=\"navigate\" size={18} color=\"#fff\" />\n        <Text style={s.btnText}>המקום שלי</Text>\n      </Pressable>\n    </View>\n  );\n}\n\nconst s = StyleSheet.create({\n  screen: { flex: 1, padding: 16, gap: 10, paddingTop: 50 },\n  map: { height: 300, borderRadius: 18 },\n  row: { flexDirection: \"row\", gap: 8 },\n  input: { flex: 1, borderWidth: 1, borderColor: \"#ddd\", borderRadius: 12, paddingHorizontal: 12 },\n  hint: { color: \"#888\", fontSize: 13 },\n  btn: { flexDirection: \"row\", gap: 8, backgroundColor: \"#FF9500\", borderRadius: 14, padding: 14, alignItems: \"center\", justifyContent: \"center\" },\n  trip: { backgroundColor: \"#34C759\" },\n  btnText: { color: \"#fff\", fontWeight: \"700\", fontSize: 16 },\n  place: { flexDirection: \"row\", alignItems: \"center\", gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderColor: \"#eee\" },\n  title: { flex: 1, fontSize: 16 },\n  small: { backgroundColor: \"#FFF1E0\", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },\n  smallText: { color: \"#FF9500\", fontWeight: \"700\" },\n});\n"
    }
   ]
+ },
+ {
+  "id": "bill",
+  "name": "מחלקים חשבון",
+  "emoji": "🧾",
+  "color": "#30B0C7",
+  "about": "ב-Python: כמה כל אחד משלם, עם הטיפ",
+  "files": [
+   {
+    "name": "main.py",
+    "text": "from ui import *\n\n# Splitting a bill, in Python. The names and the tip stay for next time.\npeople = store.get(\"people\", [\"דנה\", \"יוסי\", \"נועה\"])\ntip = store.get(\"tip\", 12)\ntotal = \"\"\nname = \"\"\n\n\ndef typed_total(value):\n    global total\n    total = value\n\n\ndef typed_name(value):\n    global name\n    name = value\n\n\ndef add():\n    global name\n    if name.strip():\n        people.append(name.strip())\n        store.set(\"people\", people)\n        app.haptic()\n    name = \"\"\n\n\ndef remove(i):\n    people.pop(i)\n    store.set(\"people\", people)\n\n\ndef set_tip(value):\n    global tip\n    tip = value\n    store.set(\"tip\", tip)\n\n\ndef amount():\n    try:\n        return float(total)\n    except ValueError:\n        return 0\n\n\ndef view():\n    whole = amount() * (1 + tip / 100)\n    each = whole / len(people) if people else 0\n    return Screen(\n        Card(\n            Text(\"לכל אחד\", color=\"gray\", align=\"center\"),\n            Text(f\"₪{each:,.2f}\", size=44, bold=True, align=\"center\"),\n            Text(f\"סך הכל עם הטיפ: ₪{whole:,.2f}\", color=\"gray\", align=\"center\"),\n        ),\n        Input(value=total, on_change=typed_total, placeholder=\"סכום החשבון\", keyboard=\"decimal-pad\"),\n        Row([Button(f\"{t}%\", on_press=lambda t=t: set_tip(t), kind=\"filled\" if t == tip else \"plain\", flex=1) for t in (0, 10, 12, 15)]),\n        Row(Input(value=name, on_change=typed_name, on_submit=add, placeholder=\"עוד מישהו\", flex=1), Button(\"הוספה\", on_press=add)),\n        [Card(Row(Text(p, flex=1), Text(f\"₪{each:,.2f}\", bold=True), Icon(\"trash-outline\", color=\"red\")), on_press=lambda i=i: remove(i))\n         for i, p in enumerate(people)],\n        title=\"מחלקים חשבון\",\n    )\n"
+   }
+  ]
+ },
+ {
+  "id": "reaction",
+  "name": "מדד תגובה",
+  "emoji": "⚡",
+  "color": "#30D158",
+  "about": "ב-Lua: מחכים לירוק ונוגעים הכי מהר",
+  "files": [
+   {
+    "name": "main.lua",
+    "text": "-- How fast is your finger? In Lua. Wait for green, then tap.\nlocal ui = require(\"ui\")\n\nlocal best = store.get(\"best\", nil)\nlocal state, since, last = \"ready\", 0, nil\nlocal waiting\n\nlocal function go()\n  state, since = \"green\", os.clock()\n  app.haptic(\"light\")\nend\n\nlocal function tap()\n  if state == \"ready\" or state == \"early\" or state == \"done\" then\n    state = \"wait\"\n    waiting = app.after(math.random(1200, 4000), go)\n  elseif state == \"wait\" then\n    app.cancel(waiting)\n    state = \"early\"\n  else\n    last = math.floor((os.clock() - since) * 1000)\n    state = \"done\"\n    if not best or last < best then\n      best = last\n      store.set(\"best\", best)\n      app.haptic(\"success\")\n    end\n  end\nend\n\nlocal look = {\n  ready = { \"#0A84FF\", \"נגיעה מתחילה\" },\n  wait = { \"#FF453A\", \"מחכים לירוק…\" },\n  green = { \"#30D158\", \"עכשיו!\" },\n  early = { \"#FF9F0A\", \"מוקדם מדי. עוד פעם?\" },\n  done = { \"#0A84FF\", \"נגיעה לעוד סיבוב\" },\n}\n\nfunction view()\n  local color, words = table.unpack(look[state])\n  return ui.Screen{\n    title = \"מדד תגובה\",\n    ui.Card{ background = color, on_press = tap, id = \"pad\", height = 320, justify = \"center\",\n      ui.Text{ state == \"done\" and last .. \" ms\" or words, size = 34, bold = true, color = \"white\", align = \"center\" },\n      state == \"done\" and ui.Text{ words, color = \"white\", align = \"center\" } or nil,\n    },\n    ui.Text{ best and \"השיא שלך: \" .. best .. \" ms\" or \"עוד אין שיא\", align = \"center\", color = \"gray\" },\n  }\nend\n"
+   }
+  ]
+ },
+ {
+  "id": "scramble",
+  "name": "מילה מבולבלת",
+  "emoji": "🔤",
+  "color": "#CC342D",
+  "about": "ב-Ruby: מסדרים אותיות (Ruby יורדת פעם אחת)",
+  "files": [
+   {
+    "name": "main.rb",
+    "text": "# Mixed-up words, in Ruby. (Ruby is downloaded once, the first time it opens.)\nWORDS = %w[מחשב תפוח ספינה חלון מטריה גלידה מקלדת ירח שוקולד מנגינה]\n\n@score = store.get(\"score\") || 0\n@guess = \"\"\n@note = \"\"\n\ndef pick\n  @word = WORDS.sample\n  @mixed = @word.chars.shuffle.join\n  @mixed = @word.reverse if @mixed == @word\n  @guess = \"\"\nend\n\ndef check\n  if @guess.strip == @word\n    @score += 1\n    @note = \"נכון!\"\n    store.set(\"score\", @score)\n    app.haptic(\"success\")\n    pick\n  else\n    @note = \"עוד לא\"\n  end\nend\n\npick\n\ndef view\n  Screen(\n    Text(\"#{@score} נקודות\", align: \"center\", color: \"gray\"),\n    Card(Text(@mixed.chars.join(\" \"), size: 40, bold: true, align: \"center\")),\n    Input(value: @guess, on_submit: -> { check }, placeholder: \"איזו מילה זו?\") { |v| @guess = v },\n    Row(\n      Button(\"בדיקה\", flex: 1) { check },\n      Button(\"מילה אחרת\", kind: \"plain\", flex: 1) { pick }\n    ),\n    Text(@note, align: \"center\"),\n    title: \"מילה מבולבלת\"\n  )\nend\n"
+   }
+  ]
+ },
+ {
+  "id": "clock",
+  "name": "שעון",
+  "emoji": "🕰️",
+  "color": "#10131A",
+  "about": "דף אינטרנט: HTML, CSS ו-JavaScript בקבצים",
+  "files": [
+   {
+    "name": "index.html",
+    "text": "<!doctype html>\n<html lang=\"he\" dir=\"rtl\">\n<head>\n  <title>שעון</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <link rel=\"stylesheet\" href=\"style.css\" />\n</head>\n<body>\n  <canvas id=\"face\"></canvas>\n  <p id=\"date\"></p>\n  <button id=\"look\">צבע אחר</button>\n  <script type=\"module\" src=\"clock.js\"></script>\n</body>\n</html>\n"
+   },
+   {
+    "name": "clock.js",
+    "text": "// A web page as an app: its own files, and what it saves stays (localStorage).\nimport { hand } from \"./draw.js\";\n\nconst colors = [\"#ff6b6b\", \"#ffd166\", \"#06d6a0\", \"#4dabf7\"];\nlet at = Number(localStorage.getItem(\"color\") || 0);\nconst canvas = document.getElementById(\"face\");\nconst c = canvas.getContext(\"2d\");\n\ndocument.getElementById(\"look\").onclick = () => {\n  at = (at + 1) % colors.length;\n  localStorage.setItem(\"color\", at);\n};\n\nfunction draw() {\n  const size = canvas.clientWidth * devicePixelRatio;\n  if (canvas.width !== size) canvas.width = canvas.height = size;\n  const now = new Date();\n  const r = size / 2;\n  c.setTransform(1, 0, 0, 1, r, r);\n  c.clearRect(-r, -r, size, size);\n  for (let i = 0; i < 60; i++) hand(c, i / 60, r * (i % 5 ? 0.92 : 0.84), r * 0.96, r * 0.012, \"#7b88a8\");\n  const s = now.getSeconds() + now.getMilliseconds() / 1000;\n  const m = now.getMinutes() + s / 60;\n  hand(c, ((now.getHours() % 12) + m / 60) / 12, 0, r * 0.5, r * 0.05, \"#eef\");\n  hand(c, m / 60, 0, r * 0.74, r * 0.035, \"#eef\");\n  hand(c, s / 60, -r * 0.12, r * 0.82, r * 0.015, colors[at]);\n  document.getElementById(\"date\").textContent = now.toLocaleDateString(\"he-IL\", { weekday: \"long\", day: \"numeric\", month: \"long\" });\n  requestAnimationFrame(draw);\n}\ndraw();\n"
+   },
+   {
+    "name": "draw.js",
+    "text": "/** A line from one distance of the middle to another, turned by a part of the circle. */\nexport function hand(c, part, from, to, width, color) {\n  const a = part * Math.PI * 2 - Math.PI / 2;\n  c.beginPath();\n  c.moveTo(Math.cos(a) * from, Math.sin(a) * from);\n  c.lineTo(Math.cos(a) * to, Math.sin(a) * to);\n  c.lineWidth = width;\n  c.lineCap = \"round\";\n  c.strokeStyle = color;\n  c.stroke();\n}\n"
+   },
+   {
+    "name": "style.css",
+    "text": "body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; font: 20px -apple-system, sans-serif; background: #10131a; color: #eef; }\ncanvas { width: min(78vw, 60vh); height: min(78vw, 60vh); }\nbutton { font: inherit; border: 0; border-radius: 14px; padding: 12px 22px; background: #2a3142; color: inherit; }\n"
+   }
+  ]
+ },
+ {
+  "id": "trip",
+  "name": "טיול",
+  "emoji": "🧳",
+  "color": "#3B82F6",
+  "about": "פרויקט Expo שלם: תיקיות, Tailwind וחבילה שמותקנת לבד",
+  "files": [
+   {
+    "name": "app.json",
+    "text": "{ \"expo\": { \"name\": \"טיול\", \"slug\": \"trip\" } }\n"
+   },
+   {
+    "name": "assets/bag.png",
+    "dataUri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABHElEQVR42u3csW3CYBSFUS9BySQMQEfHEKzh+RiASShojNzjwsL895n/fNIrEyX3NEAUD4MkSZIkSSrY+Xqb1pzFAqPDKDY8iELjQwBgfAgbAfzq6wFsOBqAAoNBAAAAwJdjVf2+AAAAAAAAQPlO43Pa8xkciOHLQ/Q2fimEXscvgdD7+FEEw4cRjB4EMHgYwdgAALgQgKHDCEYGAMABAOAAAHCdArzuh48HIDR8JQgAALLjpxGaABwvj+a3FiDxMzYBSPxiewGYDwAAAAAAAPAq6F9fBXkf4I0YAB9FAADg42h/kPEHGQcAgAMAwAEA4AAAcAD8m5LxAQAAAMDjCowPwCNrjA/BY8uMD8HjKw0PpJ/BJUmSJEmSlnsDRflBTWp8ZPwAAAAASUVORK5CYII="
+   },
+   {
+    "name": "package.json",
+    "text": "{\n  \"name\": \"trip\",\n  \"main\": \"expo-router/entry\",\n  \"dependencies\": {\n    \"date-fns\": \"^4.1.0\",\n    \"expo-router\": \"~58.1.0\",\n    \"nativewind\": \"^4.1.0\",\n    \"zustand\": \"^5.0.0\"\n  }\n}\n"
+   },
+   {
+    "name": "src/app/_layout.tsx",
+    "text": "// A whole project as it is on a computer: folders, screens by files, Tailwind,\n// a picture and a package list. Bayit installs date-fns when it is first opened.\nimport { Stack } from \"expo-router\";\n\nexport default function Layout() {\n  return (\n    <Stack>\n      <Stack.Screen name=\"index\" options={{ title: \"טיול\" }} />\n      <Stack.Screen name=\"item/[id]\" options={{ title: \"פרטים\" }} />\n    </Stack>\n  );\n}\n"
+   },
+   {
+    "name": "src/app/index.tsx",
+    "text": "import { Image, ScrollView, Text, View } from \"react-native\";\nimport { Link } from \"expo-router\";\nimport { addDays, differenceInCalendarDays, format } from \"date-fns\";\nimport Check from \"@/components/Check\";\nimport { useTrip } from \"@/data/trip\";\n\nconst START = addDays(new Date(), 12);\n\nexport default function Home() {\n  const { items, toggle } = useTrip();\n  const left = items.filter((i) => !i.done).length;\n  return (\n    <ScrollView className=\"flex-1 bg-white dark:bg-black\" contentContainerClassName=\"p-5 gap-3\">\n      <View className=\"items-center gap-2 py-4\">\n        <Image source={require(\"../../assets/bag.png\")} className=\"w-24 h-24\" />\n        <Text className=\"text-3xl font-bold dark:text-white\">{differenceInCalendarDays(START, new Date())} ימים</Text>\n        <Text className=\"text-gray-500\">יוצאים ב-{format(START, \"d.M\")}, נשארו {left} דברים לארוז</Text>\n      </View>\n      {items.map((item) => (\n        <View key={item.id} className=\"flex-row items-center gap-3 rounded-xl bg-slate-100 dark:bg-slate-800 p-4\">\n          <Check on={item.done} onPress={() => toggle(item.id)} />\n          <Text className={`flex-1 text-lg dark:text-white ${item.done ? \"line-through opacity-50\" : \"\"}`}>{item.name}</Text>\n          <Link href={`/item/${item.id}`} className=\"text-blue-600\">עוד</Link>\n        </View>\n      ))}\n    </ScrollView>\n  );\n}\n"
+   },
+   {
+    "name": "src/app/item/[id].tsx",
+    "text": "import { Text, View } from \"react-native\";\nimport { Stack, useLocalSearchParams } from \"expo-router\";\nimport { useTrip } from \"@/data/trip\";\n\nexport default function Item() {\n  const { id } = useLocalSearchParams<{ id: string }>();\n  const item = useTrip((s) => s.items.find((i) => i.id === id));\n  if (!item) return null;\n  return (\n    <View className=\"flex-1 bg-white dark:bg-black p-6 gap-3\">\n      <Stack.Screen options={{ title: item.name }} />\n      <Text className=\"text-xl dark:text-white\">{item.why}</Text>\n    </View>\n  );\n}\n"
+   },
+   {
+    "name": "src/components/Check.tsx",
+    "text": "import { Ionicons } from \"@expo/vector-icons\";\nimport { Pressable } from \"react-native\";\n\nexport default function Check({ on, onPress }: { on: boolean; onPress: () => void }) {\n  return (\n    <Pressable onPress={onPress} hitSlop={10}>\n      <Ionicons name={on ? \"checkmark-circle\" : \"ellipse-outline\"} size={28} color={on ? \"#22c55e\" : \"#94a3b8\"} />\n    </Pressable>\n  );\n}\n"
+   },
+   {
+    "name": "src/data/things.json",
+    "text": "[\n  { \"id\": \"passport\", \"name\": \"דרכון\", \"why\": \"בתוקף לפחות חצי שנה מהיום שחוזרים.\" },\n  { \"id\": \"charger\", \"name\": \"מטען ומתאם\", \"why\": \"בודקים איזה שקע יש שם.\" },\n  { \"id\": \"meds\", \"name\": \"תרופות\", \"why\": \"בתיק היד, עם המרשם.\" },\n  { \"id\": \"shoes\", \"name\": \"נעליים נוחות\", \"why\": \"כאלה שכבר הלכתם איתן.\" }\n]\n"
+   },
+   {
+    "name": "src/data/trip.ts",
+    "text": "import { create } from \"zustand\";\nimport things from \"./things.json\";\n\ntype Item = { id: string; name: string; why: string; done?: boolean };\ntype Trip = { items: Item[]; toggle: (id: string) => void };\n\nexport const useTrip = create<Trip>((set) => ({\n  items: things,\n  toggle: (id) => set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, done: !i.done } : i)) })),\n}));\n"
+   },
+   {
+    "name": "tsconfig.json",
+    "text": "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"] } } }\n"
+   }
+  ]
  }
 ];

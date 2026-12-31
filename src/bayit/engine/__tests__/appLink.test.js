@@ -100,7 +100,7 @@ describe("an app in one code", () => {
       none: null,
     });
     expect(got).toEqual({ ok: { version: "3", main: null, files: { "a.js": "1" }, deps: ["x"], user: false } });
-    expect(() => cleanInstalled({ a: { files: { "a.js": "x".repeat(7 * 1024 * 1024) } } })).toThrow(MiniAppFileError);
+    expect(() => cleanInstalled({ a: { files: { "a.js": "x".repeat(11 * 1024 * 1024) } } })).toThrow(MiniAppFileError);
   });
 });
 

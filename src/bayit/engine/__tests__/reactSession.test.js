@@ -218,7 +218,8 @@ describe("the example apps", () => {
     year: { byMonth: [1, 2, 3, 4, 5, 6, 7].map((m) => ({ label: String(m), value: 4000 + m * 100 })) },
     shift: {},
   };
-  test.each(EXAMPLE_APPS.map((e) => [e.id, e]))("%s renders with no error", async (id, ex) => {
+  // The ones in other languages and the project: examplesInLanguages.test.js.
+  test.each(EXAMPLE_APPS.filter((e) => e.files[0].name === "App.jsx").map((e) => [e.id, e]))("%s renders with no error", async (id, ex) => {
     const [main, ...rest] = ex.files;
     expect(main.name).toBe("App.jsx");
     const modules = rest.map((f) => ({ name: f.name.replace(/\.\w+$/, ""), lang: "jsx", code: f.text }));

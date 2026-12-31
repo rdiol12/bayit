@@ -8,6 +8,7 @@
  *   run <file>, js <code>, node -e <code>, python -c <code>, lua -e <code>
  *   check [file], format <file>
  *   npm install <pkg>, npm uninstall <pkg>, npm ls   (online only for install)
+ *   pip install <pkg>, pip uninstall <pkg>, pip list
  * runCommand(line, ctx) never throws: it returns { out: [{ text, kind }], cwd?, clear? }.
  */
 import { listAppFiles, writeAppFile, addModuleFile, deleteModuleFile } from "./appFiles.js";
@@ -74,6 +75,7 @@ const HELP = [
   "check [file]       syntax check          format <file>    tidy with Prettier",
   "npm install <pkg>  download a package (goes online)",
   "npm uninstall <pkg>, npm ls",
+  "pip install <pkg>  the same for Python (PyPI); pip uninstall, pip list",
   "history            earlier commands      Up/down arrows bring them back",
 ];
 
@@ -167,7 +169,7 @@ export async function runCommand(input, ctx) {
         if (fileAt(args[0] || "")) return { out: [] };
         if (!/^modules\/[^/]+$/.test(p)) return { out: [line("touch: new files go in modules/", "err")] };
         const r = addModuleFile(ctx.app, p.slice("modules/".length));
-        if (!r) return { out: [line(`touch: ${args[0]}: can't make this file (use .js .ts .jsx .py .lua)`, "err")] };
+        if (!r) return { out: [line(`touch: ${args[0]}: can't make this file (use .js .ts .jsx .py .lua .rb .html .css)`, "err")] };
         ctx.setApp(r.app);
         return { out: [line(`created ${r.path}`, "dim")] };
       }
@@ -226,25 +228,29 @@ export async function runCommand(input, ctx) {
         if (answer.formatted !== f.code) ctx.setApp(writeAppFile(ctx.app, f.path, answer.formatted));
         return { out: [line(`formatted ${f.path}`, "dim")] };
       }
+      case "pip":
+      case "pip3":
       case "npm": {
         const [sub, ...rest] = args;
-        if (!ctx.npm) return { out: [line("npm: add packages on the app's page (Packages)", "err")] };
+        const tool = cmd === "npm" ? ctx.npm : ctx.pip;
+        const say = cmd === "npm" ? "npm" : "pip";
+        if (!tool) return { out: [line(`${say}: add packages on the app's page (Packages)`, "err")] };
         if (sub === "install" || sub === "i" || sub === "add") {
-          if (!rest.length) return { out: [line("npm install <package>[@version]", "err")] };
+          if (!rest.length) return { out: [line(say === "npm" ? "npm install <package>[@version]" : "pip install <package>[==version]", "err")] };
           const out = [];
-          for (const spec of rest) out.push(line(await ctx.npm.install(spec), "ok"));
+          for (const spec of rest) out.push(line(await tool.install(spec), "ok"));
           return { out };
         }
         if (sub === "uninstall" || sub === "remove" || sub === "rm") {
           const out = [];
-          for (const name of rest) out.push(line(await ctx.npm.uninstall(name), "dim"));
+          for (const name of rest) out.push(line(await tool.uninstall(name), "dim"));
           return { out };
         }
         if (sub === "ls" || sub === "list") {
-          const list = await ctx.npm.list();
+          const list = await tool.list();
           return { out: list.length ? list.map((p) => line(`${p.user ? "" : "  └ "}${p.name}@${p.version}`, p.user ? "out" : "dim")) : [line("(no packages)", "dim")] };
         }
-        return { out: [line("npm install <pkg> · npm uninstall <pkg> · npm ls", "err")] };
+        return { out: [line(`${say} install <pkg> · ${say} uninstall <pkg> · ${say} ${say === "npm" ? "ls" : "list"}`, "err")] };
       }
       default:
         return { out: [line(`${cmd}: command not found. Type help`, "err")] };
@@ -264,7 +270,7 @@ export function completeLine(input, ctx) {
   const cwd = ctx.cwd || "";
   let options;
   if (first) {
-    options = ["help", "clear", "pwd", "ls", "cd", "cat", "tree", "touch", "rm", "open", "run", "js", "node", "python", "lua", "check", "format", "npm", "history"];
+    options = ["help", "clear", "pwd", "ls", "cd", "cat", "tree", "touch", "rm", "open", "run", "js", "node", "python", "lua", "check", "format", "npm", "pip", "history"];
   } else {
     const base = last.includes("/") ? last.slice(0, last.lastIndexOf("/") + 1) : "";
     const dir = resolvePath(cwd, base);

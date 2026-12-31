@@ -6,7 +6,7 @@
  *            limited to Bayit's own folder. No network commands.
  *   Android: the phone's own shell (/system/bin/sh with toybox).
  * Commands that need Bayit itself (run a script, js/python/lua, check,
- * format, npm, open) stay in shell.js and run in the script sandbox: see
+ * format, npm, pip, open) stay in shell.js and run in the script sandbox: see
  * routeCommand. Older builds without the module, and the web, use shell.js
  * for everything.
  */
@@ -21,7 +21,7 @@ const Native = native ? requireOptionalNativeModule("BayitShell") : null;
 export const shellKind = () => (Native ? Native.kind || "native" : null);
 
 /** Commands that Bayit answers itself, even when the real shell is there. */
-export const BAYIT_COMMANDS = new Set(["help", "clear", "history", "run", "js", "node", "python", "python3", "lua", "check", "format", "npm", "open"]);
+export const BAYIT_COMMANDS = new Set(["help", "clear", "history", "run", "js", "node", "python", "python3", "lua", "check", "format", "npm", "pip", "pip3", "open"]);
 
 /** "bayit" (shell.js) or "native" (the real shell) for one command line. */
 export function routeCommand(line, hasNative) {

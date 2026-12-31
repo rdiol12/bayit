@@ -119,11 +119,41 @@ var colors = C.HighlightStyle.define([
   Object.assign({ tag: [tg.punctuation, tg.bracket, tg.operator, tg.separator, tg.derefOperator] }, v("punct"))
 ]);
 
+// Ruby: CodeMirror has no small package for it here, and this is enough for colors.
+var RUBY_WORDS = /^(?:alias|and|begin|break|case|class|def|defined\?|do|else|elsif|end|ensure|for|if|in|module|next|not|or|raise|redo|require|require_relative|rescue|retry|return|super|then|undef|unless|until|when|while|yield|attr_reader|attr_writer|attr_accessor|private|include|extend)\b/;
+var ruby = {
+  name: "ruby",
+  languageData: { commentTokens: { line: "#" }, closeBrackets: { brackets: ["(", "[", "{", "'", '"', "|"] }, indentOnInput: /^\s*(?:end|else|elsif|when|rescue|ensure|\}|\])$/ },
+  startState: function () { return { string: null, depth: 0 }; },
+  token: function (s, st) {
+    if (st.string) {
+      while (!s.eol()) { var c = s.next(); if (c === "\\") s.next(); else if (c === st.string) { st.string = null; break; } }
+      return "string";
+    }
+    if (s.eatSpace()) return null;
+    if (s.match(/^#.*/)) return "comment";
+    var q = s.match(/^["'\x60]/);
+    if (q) { st.string = q[0]; return "string"; }
+    if (s.match(/^:[A-Za-z_]\w*[?!]?/)) return "atom";
+    if (s.match(/^@{1,2}[A-Za-z_]\w*|^\$\w+/)) return "propertyName";
+    if (s.match(/^\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?/i)) return "number";
+    if (s.match(/^[a-z_]\w*[?!]?:(?!:)/i)) return "propertyName";
+    if (s.match(/^(?:true|false|nil|self)\b/)) return "atom";
+    if (s.match(RUBY_WORDS)) return "keyword";
+    if (s.match(/^[A-Z]\w*/)) return "typeName";
+    if (s.match(/^[a-z_]\w*[?!]?/)) return "variableName";
+    s.next();
+    return null;
+  },
+  indent: function (st, after, cx) { return null; }
+};
+
 function language(lang) {
   if (lang === "html") return [C.html({ autoCloseTags: true })];
   if (lang === "css") return [C.css()];
   if (lang === "json") return [C.json()];
   if (lang === "python") return [C.python()];
+  if (lang === "ruby") return [C.StreamLanguage.define(ruby)];
   if (lang === "lua") return [C.StreamLanguage.define(C.lua)];
   if (lang === "js" || lang === "jsx" || lang === "ts") return [C.javascript({ jsx: lang !== "ts", typescript: lang === "ts" }), C.autoCloseTags];
   return [];
@@ -135,6 +165,7 @@ var KEYS = {
   css: "{ } : ; . # - ( ) , % > * ! @ \" '",
   json: "{ } [ ] \" : , - . _",
   python: ": ( ) [ ] { } = \" ' _ . , # + - * / < > ! % @ & |",
+  ruby: "@ : ( ) [ ] { } | = \" ' # . , _ - > < + * / & ? ! %",
   lua: "( ) { } [ ] = \" ' . , : # ~ + - * / < > % _"
 };
 

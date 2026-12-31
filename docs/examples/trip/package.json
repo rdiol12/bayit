@@ -1,0 +1,10 @@
+{
+  "name": "trip",
+  "main": "expo-router/entry",
+  "dependencies": {
+    "date-fns": "^4.1.0",
+    "expo-router": "~58.1.0",
+    "nativewind": "^4.1.0",
+    "zustand": "^5.0.0"
+  }
+}

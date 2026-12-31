@@ -69,6 +69,8 @@ export function useMiniAppEngine({ engine, app, layout, store, onSaveStore, onSe
         modules: Array.isArray(app.modules) ? app.modules : [],
         // Changes when packages are installed or removed, so the app restarts with them.
         packagesAt: app.packagesAt || 0,
+        // The app as it is saved: what it needs from outside (appInstall.js).
+        record: app,
         getStore: () => storeRef.current,
         saveStore,
         // What the user allowed this app ({ internet: true|false }).

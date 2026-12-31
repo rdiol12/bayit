@@ -9,11 +9,11 @@
 import { appFileOf, moduleFileName, cleanModuleName, langFromFileName, setModule, removeModule, CODE_LANGS } from "./miniApps.js";
 import { setBlockField } from "./edit.js";
 
-const EXT = { js: "js", ts: "ts", jsx: "jsx", python: "py", lua: "lua", html: "html" };
+const EXT = { js: "js", ts: "ts", jsx: "jsx", python: "py", lua: "lua", ruby: "rb", css: "css", html: "html" };
 // Block types that hold code, and in which prop.
 const CODE_BLOCKS = {
   script: { key: "code", lang: (p) => p.lang || "js" },
-  react: { key: "code", lang: () => "jsx" },
+  react: { key: "code", lang: (p) => (["python", "lua", "ruby", "html"].includes(p.lang) ? p.lang : "jsx") },
   html: { key: "html", lang: () => "html" },
 };
 

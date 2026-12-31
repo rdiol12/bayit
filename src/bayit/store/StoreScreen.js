@@ -14,9 +14,7 @@ import { MONO } from "../../shared/monoFont.js";
 import { isKnownBlockType } from "../engine/registry.js";
 import { listAppFiles } from "../engine/appFiles.js";
 import { tokenize, CODE_COLORS } from "../engine/editor/codeTokens.js";
-import { installManifest, npmGetter, parsePatches } from "../engine/packages.js";
-import { saveAppPackages } from "../engine/appPackages.js";
-import { nativeVersions } from "../engine/native/nativeBridge.js";
+import { neededBy, installNeeded, appLang } from "../engine/appInstall.js";
 import { addedApp, appFromStore, reachOf, updatedApp } from "./pack.js";
 import { ask, loadSession, saveSession } from "./client.js";
 import { cleanAddress, storeSettings, storeWebLink } from "./link.js";
@@ -37,6 +35,7 @@ const REACH = {
   camera: ["camera-outline", "מצלמה או תמונות"],
   contacts: ["people-outline", "איש קשר שתבחרו"],
   calendar: ["calendar-outline", "הוספה ליומן"],
+  microphone: ["mic-outline", "מיקרופון"],
   clipboard: ["clipboard-outline", "קריאת מה שהעתקתם"],
   files: ["document-outline", "קובץ שתבחרו"],
   notifications: ["notifications-outline", "התראות"],
@@ -50,15 +49,14 @@ const REASONS = [
   ["broken", "לא עובדת"],
 ];
 
-/** Downloads the npm packages an app asks for. Returns what to say, or null. */
+/** Downloads what an app asks for: npm and Python packages, a language. Returns what to say, or null. */
 async function addPackages(app) {
-  if (!Object.keys(app.packages || {}).length) return { app, note: null };
   try {
-    const r = await installManifest(app.packages, {}, npmGetter((url, o) => fetch(url, o)), { patches: parsePatches((app.patches || []).map((p) => p.text)), native: nativeVersions() });
-    await saveAppPackages(app.id, r.packages);
-    const missing = [...r.failed.map((f) => f.name), ...Object.keys(r.needsBuild)];
+    if (!(await neededBy(app)).length) return { app, note: null };
+    const { patch, failed } = await installNeeded(app);
+    const missing = [...failed, ...Object.keys(patch.nativePackages || {}).filter((n) => !app.nativePackages?.[n])];
     return {
-      app: { ...app, packagesAt: Date.now(), nativePackages: { ...(app.nativePackages || {}), ...r.needsBuild } },
+      app: { ...app, ...patch },
       note: missing.length ? t("החבילות האלה לא הותקנו: {0}. אפשר לנסות שוב בעמוד האפליקציה.", missing.join(", ")) : null,
     };
   } catch (e) {
@@ -258,7 +256,7 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
   if (!info) return <View style={styles.body}>{error ? <Text style={styles.error}>{error}</Text> : <ActivityIndicator color={T.accent} />}</View>;
   const mine = session?.name === info.by;
   const newer = local && info.version > (local.store?.version || 0);
-  const packages = read?.app ? Object.keys({ ...(read.app.packages || {}), ...(read.app.nativePackages || {}) }) : [];
+  const packages = read?.app ? Object.keys({ ...(read.app.packages || {}), ...(read.app.nativePackages || {}), ...(read.app.packageLock?.py || read.app.pyPackages || {}), ...(read.app.pyFull ? { "Python 3.14": 1 } : {}), ...(appLang(read.app) === "ruby" ? { Ruby: 1 } : {}) }) : [];
   return (
     <ScrollView contentContainerStyle={styles.body} testID="store-app-page">
       <View style={[styles.line, { gap: 14 }]}>

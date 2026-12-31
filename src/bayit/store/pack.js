@@ -39,10 +39,10 @@ export function packApp(app) {
   if (/\bwidget\s*\.\s*set\b/.test(code)) delete src.widget;
   if (/\bactions\s*\.\s*set\b/.test(code)) delete src.actions;
   src.modules = (src.modules || []).map((m) => ({ name: m.name, lang: m.lang || "js", code: m.code || "" }));
+  // A project's .env values stay here, even the public ones: a stranger brings their own.
+  if (src.paths?.env) src.paths = { ...src.paths, env: undefined };
   const { modules, ...rest } = src;
   const miniApp = { ...withoutLocal(rest, found), modules };
-  for (const key of ["packages", "nativePackages"]) if (Object.keys(app[key] || {}).length) miniApp[key] = app[key];
-  if ((app.patches || []).length) miniApp.patches = app.patches;
   return { file: { app: file.app, kind: file.kind, version: file.version, miniApp }, pictures: found.n };
 }
 
@@ -70,16 +70,17 @@ export function secretsIn(app) {
 /** What code can reach, by the words in it. The order is the order shown. */
 const REACH = [
   ["native", /\b(objc|java|kotlin)\s*\.|\bswift\s*\.\s*(fn|auto|find)\b|\bapi\s*\.\s*(plugin|native)\b|<NativeView\b/],
-  ["internet", /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bWebView\b|\buseVideoPlayer\b|\bnotifications\s*\.\s*watch\b|\bopenUrl\b/],
+  ["internet", /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bWebView\b|\buseVideoPlayer\b|\bnotifications\s*\.\s*watch\b|\b(openUrl|open_url)\b|\b(axios|socket\.io-client|firebase)\b/],
   ["salaryWrite", /\b(saveShift|deleteShift|setSettings?|startShift|endShift|setJob)\b/],
   ["salaryRead", /\buseData\b|\bapi\s*\.\s*(salary|data)\b|\bsalary\s*\.\s*(month|jobs)\b|\bdata\s*\.\s*(net|gross|hours|shifts|month|goal|live)\b/],
-  ["location", /\bdevice\s*\.\s*location\b|\bMapView\b/],
-  ["camera", /\btakePhoto\b|\bscanCode\b|\bpickImage\b/],
-  ["contacts", /\bpickContact\b/],
-  ["calendar", /\baddToCalendar\b/],
-  ["clipboard", /\bclipboard\s*\.\s*get\b/],
-  ["files", /\bfiles\s*\.\s*pick\b/],
-  ["notifications", /\bnotifications\s*\.\s*(send|schedule)\b|\breminders\s*\.\s*add\b|\bnotify\s*\(/],
+  ["location", /\bdevice\s*\.\s*location\b|\bMapView\b|\bexpo-location\b|\bgeolocation\b/],
+  ["camera", /\b(takePhoto|take_photo|scanCode|scan_code|pickImage|pick_image)\b|\bexpo-(camera|image-picker)\b/],
+  ["contacts", /\b(pickContact|pick_contact)\b|\bexpo-contacts\b/],
+  ["calendar", /\b(addToCalendar|add_to_calendar)\b|\bexpo-calendar\b/],
+  ["microphone", /\bexpo-(audio|av)\b|\buseAudioRecorder\b/],
+  ["clipboard", /\bclipboard\s*\.\s*get\b|\b(getStringAsync|get_string_async)\b/],
+  ["files", /\bfiles\s*\.\s*pick\b|\bexpo-document-picker\b/],
+  ["notifications", /\bnotifications\s*\.\s*(send|schedule)\b|\breminders\s*\.\s*add\b|\bnotify\s*\(|\bexpo-notifications\b/],
   ["apps", /\bapps\s*\.\s*(send|open|list)\b/],
 ];
 export function reachOf(app) {

@@ -10,6 +10,7 @@
  * screen; "closing" it in the switcher puts it back on its first screen.
  * .ipa apps are not: iOS runs one of those at a time, in place of בית.
  */
+import { PACKAGE_FIELDS } from "./engine/appInstall.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, ScrollView, TouchableOpacity, StyleSheet, Image, Animated, Easing, Platform, useWindowDimensions } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -90,6 +91,8 @@ export function RunningApp({ app, engine, store, active, onSaveStore, onChangeAp
           if (!v || (Array.isArray(v) && !v.length)) delete next[k];
           else next[k] = v;
         }
+        // Packages the app asked for on its own screen, and the user agreed to.
+        for (const k of PACKAGE_FIELDS) if (k in patch) next[k] = patch[k];
         return next;
       };
       // Apps set these every time they start: save only a real change.

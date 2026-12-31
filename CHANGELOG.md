@@ -6,6 +6,14 @@ so a change reaches the phone in the first build made after it merged.
 
 ## January 1, 2027
 
+### Whole projects, more languages and packages
+- A .zip of a whole project from a computer (Expo, React Native or Python) opens as one app: folders, screens by files, pictures, fonts, Tailwind classes and its package list. The first time it opens, one button installs every package it uses, in the project's own versions
+- Whole apps can be written in Python, Lua and Ruby, or be a web page (HTML, CSS and JavaScript files), with the same parts, saved data, timers, charts and phone abilities. "אפליקציה חדשה בשפה אחרת" starts one, and the examples have one of each. The code editor colours Ruby, HTML and CSS too
+- Python packages from PyPI: the first one brings the full Python 3.14, downloaded once. npm packages now have search, a choice of version, a check for updates, and a check of each file's signature; many that failed before work now, `firebase` among them. An error about a missing package offers to install it. `npm` and `pip` work in an app's terminal
+- More than 60 popular packages with Swift or Kotlin work with nothing to install, because בית has its own version of each: camera, location, sensors, sound and recording, files, contacts, calendar, notifications, gestures, animations and more. Each app asks for each private thing by itself, and its page shows what was allowed, with a switch
+- An app with a package בית can't run still opens: only that part stays empty, with the package's name
+- Fixed: an .ipa app opened from its own icon on the home screen didn't start by itself, and its signing page could fail to open
+
 ### A store of apps
 - "חנות האפליקציות": people upload apps they built in בית, and others search them by name, read their code and add them; בית adds the app by itself. Each page shows who uploaded it, the maker's explanation, and how many added and liked it. Looking around needs no account; reading the code, adding and uploading need a user name and a password. The sign-in is kept encrypted on the phone. Off until it is turned on in בית's settings, and while it is off בית never contacts it. A link to an app in the store opens its page
 - Games on two phones or more: `api.rooms` in an app opens a room with a six-letter code, and the players' phones pass messages through the store's server. בית asks before the first game, and shows a player's name to the others only if they agree. Works only while the store is on

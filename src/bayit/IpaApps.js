@@ -182,16 +182,6 @@ function Signing({ onDone }) {
   useEffect(() => {
     refresh();
   }, []);
-  // Opened from its tile on בית's home screen (or its phone home screen icon).
-  useEffect(() => {
-    if (!visible || !(runId || moreId)) return;
-    reload().then(({ list, inst }) => {
-      const app = list.find((a) => a.id === (runId || moreId));
-      onRan?.();
-      if (app && runId) run(app, inst);
-      else if (app) menu(app);
-    });
-  }, [visible, runId, moreId]);
 
   const pick = async () => {
     const res = await DocumentPicker.getDocumentAsync({ type: "*/*", copyToCacheDirectory: true });
@@ -312,6 +302,17 @@ export default function IpaApps({ visible, onClose, importUri, onImported, runId
       setBusy(null);
     }
   };
+
+  // Opened from its tile on בית's home screen (or its phone home screen icon).
+  useEffect(() => {
+    if (!visible || !(runId || moreId)) return;
+    reload().then(({ list, inst }) => {
+      const app = list.find((a) => a.id === (runId || moreId));
+      onRan?.();
+      if (app && runId) run(app, inst);
+      else if (app) menu(app);
+    });
+  }, [visible, runId, moreId]);
 
   // Opened with an .ipa from Files / Safari ("Open in בית").
   useEffect(() => {

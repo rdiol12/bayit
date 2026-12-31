@@ -70,7 +70,7 @@ export default function AppWorkspace({ visible, app, onChange, onClose, startPat
   const addFile = (name) => {
     if (!name) return null;
     const full = /\.[a-z]+$/i.test(name) ? name : `${name}.js`;
-    if (!langFromFileName(full)) return { error: t("סוגי קבצים: .js .ts .jsx .py .lua") };
+    if (!langFromFileName(full)) return { error: t("סוגי קבצים: .js .ts .jsx .py .lua .rb .html .css") };
     const r = addModuleFile(now.current, full, "");
     if (!r) return { error: t("כבר יש קובץ בשם הזה") };
     change(r.app);

@@ -9,6 +9,7 @@
  * Opening a shared file (.salaryapp.json) goes through the document picker.
  * Web has no files: these do nothing there.
  */
+import { toBase64 } from "./hash.js";
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
@@ -198,8 +199,15 @@ export async function pickTextFiles() {
   return out;
 }
 
-const TEXT_FILE = /\.(json|jsx|tsx|js|ts|py|lua|txt|md|patch|diff)$/i;
+const TEXT_FILE = /\.(json|jsx|tsx|js|ts|py|lua|rb|html?|css|mjs|txt|md|patch|diff)$/i;
 const MAX_FILE = 2 * 1024 * 1024;
+// Small pictures and sounds, for web apps (index.html in the .zip).
+const MEDIA = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", ico: "image/x-icon", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf" };
+// A project's public settings (EXPO_PUBLIC_...); the rest of the file, which may hold secrets, is not read.
+const ENV_FILE = /(^|\/)\.env(\.(local|production|development))?$/;
+const publicOnly = (text) => text.split(/\r?\n/).filter((l) => /^\s*(export\s+)?(EXPO|NEXT)_PUBLIC_\w+\s*=/.test(l)).join("\n");
+const MAX_MEDIA = 400 * 1024;
+const extOf = (name) => String(name).split(".").pop().toLowerCase();
 
 export const base64ToBytes = (b64) => {
   const bin = globalThis.atob(b64);
@@ -208,14 +216,14 @@ export const base64ToBytes = (b64) => {
   return bytes;
 };
 
-/** The text files inside a .zip: [{ name: path, text }] (folders, Mac extras and big files skipped). */
+/** The text files inside a .zip: [{ name: path, text }], and small pictures and sounds as { name, dataUri } (folders, Mac extras and big files skipped). */
 export function textFilesInZip(bytes) {
   const entries = unzipSync(bytes, {
-    filter: (f) => TEXT_FILE.test(f.name) && !/(^|\/)(__MACOSX|\.|node_modules\/)/.test(f.name) && f.originalSize <= MAX_FILE,
+    filter: (f) => ENV_FILE.test(f.name) || (TEXT_FILE.test(f.name) || (MEDIA[extOf(f.name)] && f.originalSize <= MAX_MEDIA)) && !/(^|\/)(__MACOSX|\.|node_modules\/)/.test(f.name) && f.originalSize <= MAX_FILE,
   });
   return Object.keys(entries)
     .sort()
-    .map((name) => ({ name, text: strFromU8(entries[name]) }));
+    .map((name) => (ENV_FILE.test(name) ? { name, text: publicOnly(strFromU8(entries[name])) } : TEXT_FILE.test(name) ? { name, text: strFromU8(entries[name]) } : { name, dataUri: `data:${MEDIA[extOf(name)]};base64,${toBase64(entries[name])}` }));
 }
 
 /**

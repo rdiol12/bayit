@@ -20,15 +20,25 @@ import { SCRIPT_TIMEOUT_MS } from "./runtime.js";
 import { LANG_RUNTIMES } from "./langs/runtimes.generated.js";
 import { LANG_ADAPTERS } from "./langs/adapters.js";
 import { EXPO_UI_MODIFIERS } from "./langs/expoUiModifiers.generated.js";
+import { NODE_KIT } from "./langs/nodeKit.js";
+import { NET_KIT } from "./langs/netKit.js";
+import { RN_KIT } from "./langs/rnKit.js";
+import { PHONE_KIT_SRC } from "./langs/phoneKit.js";
+import { WIND_KIT } from "./langs/windKit.js";
+import { ROUTER_KIT } from "./langs/routerKit.js";
+import { UI_KIT } from "./langs/uiKit.js";
 
 /** Each extra language's code: its runtime, then how the sandbox runs it. */
-export const LANG_SOURCES = Object.fromEntries(
-  Object.keys(LANG_ADAPTERS).map((lang) => [
+export const LANG_SOURCES = Object.fromEntries([
+  // Whole apps in Python, Lua and Ruby (screens too).
+  ["ui", UI_KIT],
+  ...Object.keys(LANG_ADAPTERS).map((lang) => [
     lang,
-    // React apps also get Expo UI's modifiers (SwiftUI / Jetpack Compose).
-    `${LANG_RUNTIMES[lang]}\n;${lang === "jsx" ? `${EXPO_UI_MODIFIERS}\n;` : ""}${LANG_ADAPTERS[lang]}`,
+    // React apps also get Expo UI's modifiers (SwiftUI / Jetpack Compose), more of
+    // React Native, the phone's packages and small versions of Node's modules.
+    `${LANG_RUNTIMES[lang] || ""}\n;${lang === "jsx" ? `${EXPO_UI_MODIFIERS}\n;${NET_KIT}\n;${NODE_KIT}\n;${RN_KIT}\n;${PHONE_KIT_SRC}\n;${ROUTER_KIT}\n;${WIND_KIT}\n;` : ""}${LANG_ADAPTERS[lang]}`,
   ]),
-);
+]);
 // JSON that is safe inside a <script> tag.
 const scriptJson = (v) => JSON.stringify(v).replace(/<\//g, "<\\/");
 
@@ -367,6 +377,11 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
       nativeCallbacks[id] = fn;
       return id;
     }
+    function listenTo(fn) {
+      var id = addCallback({ fn: fn, decode: function (v) { return v; } });
+      return { id: id, stop: function () { delete nativeCallbacks[id]; } };
+    }
+    var net = null; // fetch, XMLHttpRequest, WebSocket (langs/netKit.js)
     function makeBridge(lang) {
       function enc(v) {
         if (v && v.__isHandle) return { __ref: v.__ref };
@@ -558,23 +573,15 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
         openUrl: function (url) { api.action("openUrl", { url: String(url) }); },
         close: function () { api.action("closeMiniApp", {}); },
         // The internet, only for apps the user allowed (the app asks once).
-        fetch: function (url, options) {
-          var o = options || {};
-          return request("fetch", { url: String(url), method: o.method || "GET", headers: o.headers || {}, body: o.body == null ? null : String(o.body) })
-            .then(function (r) {
-              return {
-                ok: r.status >= 200 && r.status < 300, status: r.status, headers: r.headers || {}, url: r.url,
-                text: function () { return Promise.resolve(r.text); },
-                json: function () { return Promise.resolve(JSON.parse(r.text)); },
-              };
-            });
-        },
+        fetch: function (url, options) { return net.fetch(url, options); },
         // Phone features. Each asks the user's permission the first time.
         device: {
           location: function () { return request("location"); },
           motion: function () { return request("motion"); },
           takePhoto: function (key) { return request("takePhoto", { key: key || "" }); },
           pickContact: function () { return request("pickContact"); },
+          // The flashlight (iPhone): on or off. It goes off when the app closes.
+          torch: function (on) { return request("phone", { mod: "torch", fn: "set", args: [on !== false] }); },
           addToCalendar: function (event) { return request("addToCalendar", event); },
           clipboard: {
             get: function () { return request("clipboardGet"); },
@@ -928,6 +935,11 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           all: function () { return plain(h.store()); },
         },
       };
+      // For Bayit's own parts (rnKit.js, phoneKit.js): the same questions, asked
+      // in their name. The app answers each one by its own rules.
+      Object.defineProperty(api, "__ask", { value: request });
+      // fn hears what the phone sends to this id; stop() ends it.
+      Object.defineProperty(api, "__listen", { value: listenTo });
       Object.defineProperty(api, "data", { get: h.data });
       Object.defineProperty(api, "shifts", { get: function () { return h.data().shifts || {}; } });
       return api;
@@ -962,8 +974,11 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
         if (m.type === "start") {
           api0.os = String(m.os || "");
           if (self.__installLang) self.__installLang("jsx");
-          // fetch() works as on the web, through api.fetch (with permission).
-          self.fetch = function (url, o) { return session && session.api ? session.api.fetch(url, o) : Promise.reject(new Error("no app")); };
+          // fetch() and friends work as on the web, through the app (with permission).
+          net = self.__netKit(request, listenTo);
+          self.fetch = net.fetch;
+          self.XMLHttpRequest = net.XMLHttpRequest;
+          self.WebSocket = net.WebSocket;
           var begin = function () { session = self.__sandboxLangs.jsx.session(m, function (msg) { postMessage(msg); }, makeApi); };
           if (m.wantsDb && self.__installLang) {
             // The app keeps a database: open it first, then draw.
@@ -975,6 +990,8 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           } else begin();
         } else if (session && m.type === "event") session.event(m.h, m.args);
         else if (session && m.type === "data") session.data(m.data, m.appStore);
+        else if (session && m.type === "env") session.env(m);
+        else if (session && m.type === "liveDone") session.liveDone();
         else if (session && m.type === "resync") { if (session.resync) session.resync(); }
         else if (m.type === "navBack") postMessage({ type: "navBack", id: m.id, handled: !!(session && session.back && session.back()) });
         else if (m.type === "stop") {
@@ -1014,14 +1031,22 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
       if (s) { clearInterval(s.timer); s.worker.terminate(); }
       var worker;
       try {
-        worker = new Worker(getSessionUrl(langsOf({ lang: "jsx", modules: m.modules }).concat(m.wantsDb ? ["sql"] : [])));
+        var need = langsOf({ lang: "jsx", modules: m.modules }).concat(m.wantsDb ? ["sql"] : []);
+        // An app that is all in another language. The whole Python comes with the app, not from here.
+        if (m.lang && m.lang !== "jsx") {
+          need.push("ui");
+          if (LANG_SRC[m.lang] && need.indexOf(m.lang) < 0 && !(m.lang === "python" && m.extras && m.extras.python)) need.push(m.lang);
+        }
+        worker = new Worker(getSessionUrl(need));
       } catch (e) {
         return send({ session: sid, type: "error", fatal: true, error: String(e && e.message || e) });
       }
       // Started late: the first render may load the language runtimes.
       s = sessions[sid] = { worker: worker, lastPong: Date.now() + 3000 };
       worker.onmessage = function (e) {
-        if (e.data && e.data.type === "pong") { s.lastPong = Date.now(); return; }
+        if (e.data && e.data.type === "pong") { s.lastPong = Math.max(s.lastPong, Date.now()); return; }
+        // A language that is starting (or a big package) may take longer than one tap may.
+        if (e.data && e.data.type === "busy") { s.lastPong = Date.now() + Math.min(60000, Number(e.data.ms) || 0); return; }
         if (e.data && e.data.type === "request" && e.data.kind === "longTask") return runLongTask(worker, e.data);
         send(Object.assign({ session: sid }, e.data));
       };

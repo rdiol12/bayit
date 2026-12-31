@@ -10,7 +10,7 @@ jest.mock("expo-document-picker", () => ({}));
 
 const { textFilesInZip } = require("../miniAppFiles.js");
 
-test("text files come out with their paths; Mac extras, pictures and dot files don't", () => {
+test("text files come out with their paths; small pictures too; Mac extras and dot files don't", () => {
   const zip = zipSync({
     "tips/App.jsx": strToU8("export default () => null; // ₪"),
     "tips/lib/math.ts": strToU8("export const a = 1;"),
@@ -20,6 +20,7 @@ test("text files come out with their paths; Mac extras, pictures and dot files d
   });
   expect(textFilesInZip(zip)).toEqual([
     { name: "tips/App.jsx", text: "export default () => null; // ₪" },
+    { name: "tips/icon.png", dataUri: "data:image/png;base64,AQID" },
     { name: "tips/lib/math.ts", text: "export const a = 1;" },
   ]);
 });
