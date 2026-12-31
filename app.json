@@ -18,6 +18,10 @@
         "NSBonjourServices": [
           "_bayit-app._tcp"
         ],
+        "NSBluetoothAlwaysUsageDescription": "אפליקציות שבניתם יכולות להתחבר למכשירי Bluetooth, רק כשאתם מאשרים.",
+        "NSSpeechRecognitionUsageDescription": "אפליקציות שבניתם יכולות להפוך דיבור לטקסט, רק כשאתם מאשרים.",
+        "NSPhotoLibraryAddUsageDescription": "אפליקציות שבניתם יכולות לשמור תמונה בגלריה, רק כשאתם מאשרים.",
+        "NSAppleMusicUsageDescription": "אפליקציות שבניתם יכולות לקרוא את ספריית המוזיקה, רק כשאתם מאשרים.",
         "LSSupportsOpeningDocumentsInPlace": true,
         "CFBundleDocumentTypes": [
           {
@@ -86,7 +90,10 @@
       "permissions": [
         "CAMERA",
         "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+        "WRITE_EXTERNAL_STORAGE",
+        "BLUETOOTH_SCAN",
+        "BLUETOOTH_CONNECT",
+        "ACTIVITY_RECOGNITION"
       ],
       "intentFilters": [
         {
@@ -239,8 +246,8 @@
       [
         "expo-audio",
         {
-          "microphonePermission": false,
-          "recordAudioAndroid": false,
+          "microphonePermission": "אפליקציות שבניתם יכולות להקליט מהמיקרופון, רק כשאתם מאשרים.",
+          "recordAudioAndroid": true,
           "enableBackgroundPlayback": false
         }
       ],

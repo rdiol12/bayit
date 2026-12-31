@@ -1,7 +1,14 @@
 {
   "ios": {
     "CFBundleDisplayName": "Bayit",
-    "NSLocalNetworkUsageDescription": "To move an app straight from phone to phone after scanning a QR code, with no internet."
+    "NSLocalNetworkUsageDescription": "To move an app straight from phone to phone after scanning a QR code, with no internet.",
+    "NSBluetoothAlwaysUsageDescription": "Apps you built can connect to Bluetooth devices, only when you allow it.",
+    "NSSpeechRecognitionUsageDescription": "Apps you built can turn speech into text, only when you allow it.",
+    "NSPhotoLibraryAddUsageDescription": "Apps you built can save a picture to your photos, only when you allow it.",
+    "NSAppleMusicUsageDescription": "Apps you built can read your music library, only when you allow it.",
+    "NSMicrophoneUsageDescription": "Apps you built can record from the microphone, only when you allow it."
   },
-  "android": { "app_name": "Bayit" }
+  "android": {
+    "app_name": "Bayit"
+  }
 }
