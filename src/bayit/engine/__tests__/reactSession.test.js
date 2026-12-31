@@ -1142,6 +1142,37 @@ export default function App() {
     expect(state()).not.toContain("error");
   });
 
+  test("expo-video: the floating window, turning the phone and a swipe down", async () => {
+    start(`import { useRef, useState } from "react";
+import { View, Text, Button } from "react-native";
+import { useVideoPlayer, VideoView } from "expo-video";
+export default function App() {
+  const view = useRef(null);
+  const [log, setLog] = useState([]);
+  const say = (word) => () => setLog((l) => [...l, word]);
+  const player = useVideoPlayer("https://example.com/a.mp4");
+  return (
+    <View>
+      <VideoView ref={view} player={player} allowsPictureInPicture startsPictureInPictureAutomatically fullscreenOptions={{ enable: true, autoEnterOnRotate: true }}
+        onPictureInPictureStart={say("float")} onPictureInPictureStop={say("back")} onSwipeDown={say("down")} onFullscreenEnter={say("wide")} />
+      <Button title="float" onPress={() => view.current.startPictureInPicture()} />
+      <Text testID="log">{log.join(",")}</Text>
+    </View>
+  );
+}`);
+    await wait();
+    const video = () => find(lastTree(), (n) => n.type === "Video");
+    expect(video().props).toMatchObject({ allowsPictureInPicture: true, startsPictureInPictureAutomatically: true, swipeDown: true, fullscreenOptions: { autoEnterOnRotate: true } });
+    send({ type: "event", h: `${find(lastTree(), (n) => n.type === "Button").id}:onPress`, args: [] });
+    await wait();
+    expect(video().props.commands).toMatchObject([{ op: "pip", value: true }]);
+    for (const e of [{ event: "pip", on: true }, { event: "pip", on: false }, { event: "swipeDown" }, { event: "fullscreen", on: true }]) {
+      send({ type: "event", h: `${video().id}:onEvent`, args: [{ load: video().props.load, duration: 100, currentTime: 0, ...e }] });
+    }
+    await wait();
+    expect(find(lastTree(), (n) => n.props?.testID === "log").children.join("")).toBe("float,back,down,wide");
+  });
+
   test("expo-secure-store: kept through בית, text only", async () => {
     start(`import { useEffect, useState } from "react";
 import { Text } from "react-native";

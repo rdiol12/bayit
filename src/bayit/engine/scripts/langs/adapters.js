@@ -555,6 +555,9 @@ const JSX = String.raw`
   // <VideoView player={player} style={{ width: "100%", aspectRatio: 16 / 9 }} />
   // The real player lives in the app while a VideoView shows it; this one keeps where it is,
   // so a view that comes back goes on from the same place.
+  // Floating window: <VideoView allowsPictureInPicture startsPictureInPictureAutomatically />.
+  // Turning the phone sideways fills the screen: fullscreenOptions={{ enable: true, autoEnterOnRotate: true }}.
+  // A swipe down on the video: <VideoView onSwipeDown={() => ...} />. (These two are of בית, not of expo-video.)
   var videoLoads = 0; // each video of each player gets a number of its own
   function VideoPlayer(source) {
     this._ = { source: source, load: ++videoLoads, n: 0, cmds: [], views: [], on: {}, status: source ? "loading" : "idle", wanted: false, playing: false, time: 0, at: 0, duration: 0,
@@ -666,6 +669,8 @@ const JSX = String.raw`
         return {
           enterFullscreen: function () { if (player) player._run("fullscreen", true); },
           exitFullscreen: function () { if (player) player._run("fullscreen", false); },
+          startPictureInPicture: function () { if (player) player._run("pip", true); return Promise.resolve(); },
+          stopPictureInPicture: function () { if (player) player._run("pip", false); return Promise.resolve(); },
         };
       }, [player]);
       if (!s || !s.source) return h("View", { style: p.style });
@@ -690,12 +695,19 @@ const JSX = String.raw`
         nativeControls: p.nativeControls !== false,
         contentFit: p.contentFit || "contain",
         allowsPictureInPicture: !!p.allowsPictureInPicture,
+        startsPictureInPictureAutomatically: !!p.startsPictureInPictureAutomatically,
+        swipeDown: !!p.onSwipeDown,
         fullscreenOptions: p.fullscreenOptions || null,
         onEvent: function (e) {
           e = e.nativeEvent || e;
           if (e.event === "fullscreen") {
             var f = e.on ? p.onFullscreenEnter : p.onFullscreenExit;
             if (f) f();
+          } else if (e.event === "pip") {
+            var g = e.on ? p.onPictureInPictureStart : p.onPictureInPictureStop;
+            if (g) g();
+          } else if (e.event === "swipeDown") {
+            if (p.onSwipeDown) p.onSwipeDown();
           } else player._heard(e);
         },
       });
@@ -1142,7 +1154,7 @@ const JSX = String.raw`
         "react-native-maps": (function () { var m = makeMap(api); return { __esModule: true, default: m.MapView, Marker: m.Marker, PROVIDER_DEFAULT: null }; })(),
         "expo-linear-gradient": { LinearGradient: "LinearGradient" },
         "react-native-webview": (function () { var W = makeWebView(api); return { __esModule: true, default: W, WebView: W }; })(),
-        "expo-video": { __esModule: true, useVideoPlayer: useVideoPlayer, createVideoPlayer: function (source) { return new VideoPlayer(source); }, VideoView: makeVideoView(api) },
+        "expo-video": { __esModule: true, useVideoPlayer: useVideoPlayer, createVideoPlayer: function (source) { return new VideoPlayer(source); }, VideoView: makeVideoView(api), isPictureInPictureSupported: function () { return true; } },
         "expo-secure-store": makeSecureStore(api),
         expo: { __esModule: true, useEvent: useEvent, useEventListener: useEventListener },
         "@expo/vector-icons": { Ionicons: Icon },

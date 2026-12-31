@@ -10,14 +10,26 @@
  * Props: source; load (goes up with each new video); startAt and autoPlay
  * (where that video begins); commands, [{ n, op, value }], each run once, in
  * order; the player's settings; and onEvent({ load, event, ... }) for what it
- * reports: status, time, playing, end, fullscreen.
+ * reports: status, time, playing, end, fullscreen, pip, swipeDown.
+ *
+ * Three things on top of the phone's player:
+ *  - the floating window (picture in picture) also when the user leaves the
+ *    app for another one inside בית, not only when בית itself is left;
+ *  - fullscreenOptions.autoEnterOnRotate: turning the phone sideways fills the
+ *    screen, and turning it back returns. בית never rotates, so the picture
+ *    is turned instead;
+ *  - swipeDown: a finger that swipes down on the video is an event.
  */
-import React, { useContext, useEffect, useRef } from "react";
-import { View } from "react-native";
+import React, { useContext, useEffect, useRef, useState } from "react";
+import { Modal, Platform, Pressable, View, useWindowDimensions } from "react-native";
+import { StatusBar } from "expo-status-bar";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Ionicons from "../../../shared/i18n/Ionicons";
 import Text from "../../../shared/i18n/Text";
 import { t } from "../../../shared/i18n";
-import { AppIdContext, activeAppId, onActiveApp } from "../activeApp.js";
+import { AppIdContext, activeAppId, bringApp, onActiveApp } from "../activeApp.js";
 import { cleanVideoSettings, cleanVideoSource } from "./mediaSource.js";
+import { swipedDown, useTurn } from "./turned.js";
 
 let lib;
 /** expo-video, or null in a build from before it was added. */
@@ -50,16 +62,25 @@ export default function AppVideo(props) {
 const ORIENTATIONS = ["default", "portrait", "portraitUp", "portraitDown", "landscape", "landscapeLeft", "landscapeRight"];
 const seconds = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0);
 
-function Player({ lib: { useVideoPlayer, VideoView }, source, load, startAt, autoPlay, commands, onEvent, style, nativeControls, contentFit, allowsPictureInPicture, fullscreenOptions, ...rest }) {
+const PIP_WAIT = 1500; // how long the floating window may take to open
+
+function Player({ lib, source, load, startAt, autoPlay, commands, onEvent, style, nativeControls, contentFit, allowsPictureInPicture, startsPictureInPictureAutomatically, swipeDown, fullscreenOptions, ...rest }) {
   const settings = cleanVideoSettings(rest);
-  const player = useVideoPlayer(source, (p) => Object.assign(p, settings));
+  const player = lib.useVideoPlayer(source, (p) => Object.assign(p, settings));
   const view = useRef(null);
   const ready = useRef(false);
   const done = useRef(0);
+  const inPip = useRef(false);
   const live = useRef({});
-  live.current = { onEvent, commands, settings };
+  const appId = useContext(AppIdContext);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isNativeFull, setIsNativeFull] = useState(false); // the phone's own full screen, from the player's button
+  const [isClosed, setIsClosed] = useState(false); // the user closed the turned picture, and still holds the phone sideways
+  const [, setPips] = useState(0);
+  live.current = { onEvent, commands, settings, floats: !!allowsPictureInPicture && !!startsPictureInPictureAutomatically };
 
   const tell = (event, more) => live.current.onEvent?.({ load, event, currentTime: seconds(player.currentTime), duration: seconds(player.duration), ...more });
+  const call = (name) => Promise.resolve().then(() => view.current?.[name]?.());
   const runCommands = () => {
     if (!ready.current) return; // a place to go to means nothing before the video is known
     for (const { n, op, value } of live.current.commands || []) {
@@ -68,7 +89,8 @@ function Player({ lib: { useVideoPlayer, VideoView }, source, load, startAt, aut
       if (op === "play") player.play();
       else if (op === "pause") player.pause();
       else if (op === "seek") player.currentTime = seconds(value);
-      else if (op === "fullscreen") Promise.resolve(value ? view.current?.enterFullscreen() : view.current?.exitFullscreen()).catch(() => {});
+      else if (op === "fullscreen") call(value ? "enterFullscreen" : "exitFullscreen").catch(() => {});
+      else if (op === "pip") call(value ? "startPictureInPicture" : "stopPictureInPicture").catch(() => {});
     }
   };
 
@@ -89,7 +111,10 @@ function Player({ lib: { useVideoPlayer, VideoView }, source, load, startAt, aut
     const subs = [
       player.addListener("statusChange", onStatus),
       player.addListener("timeUpdate", (e) => ready.current && tell("time", { bufferedPosition: seconds(e?.bufferedPosition) })),
-      player.addListener("playingChange", ({ isPlaying }) => ready.current && tell("playing", { isPlaying: !!isPlaying })),
+      player.addListener("playingChange", (e) => {
+        setIsPlaying(!!e.isPlaying);
+        if (ready.current) tell("playing", { isPlaying: !!e.isPlaying });
+      }),
       player.addListener("playToEnd", () => tell("end")),
     ];
     // Ready before anyone listened.
@@ -102,24 +127,150 @@ function Player({ lib: { useVideoPlayer, VideoView }, source, load, startAt, aut
     Object.assign(player, settings);
   }, [player, JSON.stringify(settings)]);
 
-  // Several apps stay open at once: one that left the screen goes quiet.
-  const appId = useContext(AppIdContext);
+  // Several apps stay open at once: one that left the screen goes quiet, or
+  // goes on in the floating window if its video asked for that. (On Android
+  // that window is the whole of בית, so there it only opens when בית is left.)
+  const [isOnScreen, setIsOnScreen] = useState(() => !appId || activeAppId() === appId);
   useEffect(() => {
     if (!appId) return undefined;
-    return onActiveApp(() => activeAppId() !== appId && player.pause());
+    let timer;
+    const stop = onActiveApp(() => {
+      clearTimeout(timer);
+      const isHere = activeAppId() === appId;
+      setIsOnScreen(isHere);
+      if (isHere) {
+        if (inPip.current) call("stopPictureInPicture").catch(() => {});
+        return;
+      }
+      if (inPip.current) return;
+      if (!live.current.floats || Platform.OS !== "ios" || !player.playing) return player.pause();
+      call("startPictureInPicture").catch(() => {});
+      // It didn't open: nothing plays where the user can't see or stop it.
+      timer = setTimeout(() => !inPip.current && activeAppId() !== appId && player.pause(), PIP_WAIT);
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
   }, [player, appId]);
+  const onPip = (on) => {
+    inPip.current = on;
+    setPips((n) => n + 1); // drawn again: the phone may have been turned meanwhile
+    tell("pip", { on });
+    if (on || !appId || activeAppId() === appId) return;
+    // The window closed while its app is behind another one. Its ✕ stops the
+    // video; the button that returns to the app leaves it playing.
+    setTimeout(() => {
+      if (inPip.current || activeAppId() === appId) return;
+      if (!player.playing || !bringApp(appId)) player.pause();
+    }, 300);
+  };
 
-  return (
-    <VideoView
+  // Full screen by turning the phone.
+  const turns = !!fullscreenOptions?.autoEnterOnRotate && fullscreenOptions?.enable !== false;
+  const turn = useTurn(turns && isOnScreen, isPlaying);
+  useEffect(() => {
+    if (!turn) setIsClosed(false);
+    else if (isNativeFull && !isClosed) call("exitFullscreen").catch(() => {}); // then the turned one takes its place
+  }, [turn, isNativeFull]);
+  // While the floating window is open the view it came from has to stay.
+  const angle = useRef(0);
+  if (!inPip.current) angle.current = isNativeFull || isClosed ? 0 : turn;
+  const wide = angle.current;
+  const wasWide = useRef(false);
+  useEffect(() => {
+    if (wasWide.current === !!wide) return;
+    wasWide.current = !!wide;
+    tell("fullscreen", { on: !!wide });
+  }, [wide]);
+
+  // A swipe down, heard without taking the touch away from the player's own controls.
+  const finger = useRef(null);
+  const place = (e) => ({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, at: Date.now() });
+  const onSwipeDown = (then, angle) => ({
+    onTouchStart: (e) => {
+      finger.current = (e.nativeEvent.touches?.length ?? 1) > 1 ? null : place(e);
+    },
+    onTouchEnd: (e) => {
+      const from = finger.current;
+      finger.current = null;
+      if (from && swipedDown(from, place(e), angle)) then();
+    },
+    onTouchCancel: () => {
+      finger.current = null;
+    },
+  });
+
+  // One view at a time shows the player (Android can't have two).
+  const video = (inWide) => (
+    <lib.VideoView
       ref={view}
       player={player}
-      style={style}
+      style={{ flex: 1 }}
       nativeControls={nativeControls !== false}
-      contentFit={["contain", "cover", "fill"].includes(contentFit) ? contentFit : "contain"}
+      contentFit={!inWide && ["contain", "cover", "fill"].includes(contentFit) ? contentFit : "contain"}
       allowsPictureInPicture={!!allowsPictureInPicture}
-      fullscreenOptions={{ enable: fullscreenOptions?.enable !== false, ...(ORIENTATIONS.includes(fullscreenOptions?.orientation) ? { orientation: fullscreenOptions.orientation } : {}) }}
-      onFullscreenEnter={() => tell("fullscreen", { on: true })}
-      onFullscreenExit={() => tell("fullscreen", { on: false })}
+      startsPictureInPictureAutomatically={live.current.floats}
+      fullscreenOptions={{
+        enable: !inWide && fullscreenOptions?.enable !== false,
+        autoExitOnRotate: !!fullscreenOptions?.autoExitOnRotate,
+        ...(ORIENTATIONS.includes(fullscreenOptions?.orientation) ? { orientation: fullscreenOptions.orientation } : {}),
+      }}
+      onFullscreenEnter={() => {
+        setIsNativeFull(true);
+        tell("fullscreen", { on: true });
+      }}
+      onFullscreenExit={() => {
+        setIsNativeFull(false);
+        tell("fullscreen", { on: false });
+      }}
+      onPictureInPictureStart={() => onPip(true)}
+      onPictureInPictureStop={() => onPip(false)}
     />
+  );
+  return (
+    <View style={[{ overflow: "hidden" }, style]} collapsable={false} {...(swipeDown ? onSwipeDown(() => tell("swipeDown"), 0) : null)}>
+      {wide ? null : video(false)}
+      {wide ? (
+        <TurnedScreen turn={wide} onClose={() => setIsClosed(true)} touches={onSwipeDown(() => setIsClosed(true), wide)}>
+          {video(true)}
+        </TurnedScreen>
+      ) : null}
+    </View>
+  );
+}
+
+/** The whole screen, lying on its side: as wide as the phone is tall, around the same middle. */
+function TurnedScreen({ turn, onClose, touches, children }) {
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const side = Math.max(insets.top, 48); // clear of the camera, and the room of the button
+  return (
+    <Modal visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      <StatusBar hidden />
+      <View style={{ flex: 1, backgroundColor: "#000", overflow: "hidden" }} collapsable={false} {...touches}>
+        <View
+          style={{
+            position: "absolute",
+            width: height,
+            height: width,
+            left: (width - height) / 2,
+            top: (height - width) / 2,
+            paddingHorizontal: side,
+            transform: [{ rotate: `${turn}deg` }],
+          }}
+        >
+          {children}
+          <Pressable
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel={t("יציאה ממסך מלא")}
+            style={{ position: "absolute", top: 12, right: 0, width: side, height: 48, alignItems: "center", justifyContent: "center" }}
+          >
+            <Ionicons name="contract" size={24} color="#fff" />
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
   );
 }

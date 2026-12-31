@@ -118,7 +118,7 @@ import { appIndex, appsForShare, pickedShareApp } from "./engine/appSystem.js";
 import { giveShareTo } from "./engine/shareInbox.js";
 import { setLaunch, hasLaunch } from "./engine/appExtras.js";
 import { RunningApp, AppSwitcher, withOpened, drawOrder, snapView } from "./OpenApps.js";
-import { setActiveAppId } from "./engine/activeApp.js";
+import { setActiveAppId, setAppOpener } from "./engine/activeApp.js";
 import { isKnownBlockType } from "./engine/registry.js";
 import { runPhoneAction } from "./engine/phoneActions.js";
 import { scheduleAppNotification, notificationsAllowed, mayShowNotification, askNotificationsText, saveAppNotificationIcon } from "./engine/appNotifications.js";
@@ -200,6 +200,7 @@ export default function App() {
   // (The app on screen. Others may be open behind it: openIds.)
   const [openMiniId, setOpenMiniId] = useState(null);
   setActiveAppId(openMiniId);
+  setAppOpener(openMiniAppById); // a floating video goes back to its app
   // Every app open now, the salary app included, oldest first. The ones not
   // on screen stay mounted, hidden, as they were left (OpenApps.js), until
   // they are closed in the open apps switcher.

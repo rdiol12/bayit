@@ -24,6 +24,18 @@ export const onActiveApp = (fn) => {
   };
 };
 
+let opener = null;
+/** How בית brings an open app back to the screen (Bayit.js gives it). */
+export const setAppOpener = (fn) => {
+  opener = fn;
+};
+/** Brings an app back to the screen: its floating video was tapped. false when nothing can. */
+export const bringApp = (id) => {
+  if (!opener || !id) return false;
+  opener(id);
+  return true;
+};
+
 /** The id of the app a part is drawn in (MiniAppScreen provides it). */
 export const AppIdContext = React.createContext(null);
 

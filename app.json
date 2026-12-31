@@ -240,6 +240,12 @@
           "enableBackgroundPlayback": false
         }
       ],
+      [
+        "expo-video",
+        {
+          "supportsPictureInPicture": true
+        }
+      ],
       "./plugins/withAppName.js",
       "expo-secure-store",
       "./plugins/withNoNativeRTL.js",
