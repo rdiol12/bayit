@@ -232,6 +232,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
       plan.changed.length ? t("קבצים שיוחלפו: {0}", plan.changed.length) : null,
       plan.added.length ? t("קבצים חדשים: {0}", plan.added.length) : null,
       plan.dropped.length ? t("שינויים שלך שלא נמצאים בקובץ ויימחקו: {0}", plan.dropped.map((p) => p.split("/").pop()).join(", ")) : null,
+      plan.kept.length ? t("הקבצים שמכינים את הקוד לריצה ישנים יותר בקובץ הזה, אז הם נשארים של הבנייה: {0}", plan.kept.map((p) => p.split("/").pop()).join(", ")) : null,
       plan.native.length ? t("הקובץ נכתב לבנייה עם חלקים אחרים של הטלפון ({0} קבצים), אז משהו בו יכול לא לעבוד עד שמתקינים בנייה חדשה.", plan.native.length) : null,
       "",
       t("הקוד ירוץ עם גישה לכל מה שיש בבית, כולל ההתחברויות השמורות."),

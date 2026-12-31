@@ -14,6 +14,8 @@
  * Text is only added, and no lines: a line in an error is still the line in
  * the file. Going down the code uses plain loops, not forEach: Hermes lets
  * only a few built-in functions call each other in a row.
+ *
+ * @own-code 2 (see COMPILER in core.js)
  */
 const { parse } = require("acorn");
 

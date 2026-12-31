@@ -1586,6 +1586,7 @@ export default {
   "{0}: הקובץ {1} לא נמצא": "{0}: the file {1} was not found",
   "{0}: משתמש ב-{1}, ואת זה רק בנייה יכולה להכין": "{0}: uses {1}, which only a build can prepare",
   "{0}: לולאה שהטלפון לא יכול להכין. אפשר להוציא את מה שבתוכה לפונקציה": "{0}: a loop the phone can't prepare. Moving what is inside it to a function solves it",
+  "הקבצים שמכינים את הקוד לריצה ישנים יותר בקובץ הזה, אז הם נשארים של הבנייה: {0}": "The files that prepare code to run are older in this file, so the build's own stay: {0}",
   "אין בקובץ קוד של בית.": "There is no Bayit code in the file.",
   "אם {0} לא נפתחת: הגדרות האייפון, {0}, \"להפעיל את הקוד המובנה\".": "If {0} doesn't open: iPhone Settings, {0}, \"Use the built-in code\".",
   "אם הוא לא יגיע למסך הראשון, בית תחזור לבד לקוד הקודם בפתיחה הבאה.": "If it doesn't reach the first screen, Bayit goes back to the code before by itself the next time it opens.",

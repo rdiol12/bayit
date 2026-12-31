@@ -104,6 +104,22 @@ describe("loading a file", () => {
     expect(core.planOwnUpdate({ files: { ...same, "modules/a/ios/A.swift": "let a = 2\n" }, base, native }).native).toEqual(["modules/a/ios/A.swift"]);
   });
 
+  test("older files that prepare code to run stay out, newer and edited ones don't", () => {
+    const [CORE, STORE, LOOPS] = ["core", "store", "loops"].map((n) => `src/bayit/own/${n}.js`);
+    const now = { ...base, [CORE]: "// @own-code 2\ncore", [STORE]: "// @own-code 2\nstore", [LOOPS]: "// @own-code 2\nloops" };
+    const old = core.planOwnUpdate({ files: { ...theirs, [CORE]: "core", [STORE]: "store" }, base: now });
+    expect(old.kept).toEqual([CORE, STORE]);
+    expect(Object.keys(old.edits).sort()).toEqual(["src/bayit/New.js", "src/shared/i18n/index.js"]);
+    // On top of a change of my own to them, an older one is left out too.
+    const mine = { [CORE]: "// @own-code 2\nmine" };
+    expect(core.planOwnUpdate({ files: { [CORE]: "core", "App.js": "// new" }, base: now, edits: mine }).edits).toEqual({ ...mine, "App.js": "// new" });
+    const same = core.planOwnUpdate({ files: { [CORE]: "// @own-code 2\ntheirs", [STORE]: "// @own-code 3\nstore" }, base: now });
+    expect(same.kept).toEqual([]);
+    expect(same.changed).toEqual([CORE, STORE]);
+    // The real ones say how new they are.
+    for (const p of [CORE, STORE, LOOPS]) expect(fs.readFileSync(path.join(ROOT, p), "utf8")).toMatch(/^ \* @own-code \d+ /m);
+  });
+
   test("finds the project inside the folder it was zipped in", () => {
     expect(core.projectRoot(["bayit-main/", "bayit-main/App.js", "bayit-main/src/bayit/Bayit.js"])).toBe("bayit-main/");
     expect(core.projectRoot(["src/shared/theme.js"])).toBe("");

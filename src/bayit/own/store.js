@@ -6,6 +6,8 @@
  *   a.json, b.json   compiled code, two places so the version before stays
  *   edits.json   the changed sources, as the person left them
  * cur and prev: { slot, stamp, proven, tries, label, at, count }.
+ *
+ * @own-code 2 (see COMPILER in core.js)
  */
 import { AppState, Platform } from "react-native";
 import { requireOptionalNativeModule, reloadAppAsync } from "expo";

@@ -10,6 +10,8 @@
  * code that was built in.
  *
  * CommonJS, because scripts/own-code.js uses the same code during a build.
+ *
+ * @own-code 2 (see COMPILER in core.js)
  */
 const { freshLoops } = require("./loops.js");
 
@@ -291,18 +293,32 @@ function isBayitCode(names) {
 }
 
 /**
+ * What prepares changed code to run. Loaded from a file made before the last
+ * fix in here, it would bring the fault back, and then no later change could
+ * be loaded over it. So of a file's copies only those as new as the built-in
+ * ones are taken: "@own-code 2" at the top says how new, and goes up when an
+ * older copy must not come back. Editing them in בית is not limited.
+ */
+const COMPILER = ["src/bayit/own/core.js", "src/bayit/own/store.js", "src/bayit/own/loops.js"];
+const madeFor = (text) => Number(/@own-code (\d+)/.exec(text)?.[1] || 1);
+const olderCompiler = (files, base) => COMPILER.some((p) => p in files && p in base && madeFor(files[p]) < madeFor(base[p]));
+
+/**
  * What loading a file would change.
  *   files:  { path: text } from the zip, with the root folder already off
  *   base:   { path: text } built in;  bulky: { path: fingerprint } of built-in files kept only as a fingerprint
  *   edits:  the changes made so far
  * A whole version replaces the changes made so far; a few files are added to them.
+ * `kept`: files that stay as they are in the app, because the ones in the zip are too old.
  */
 function planOwnUpdate({ files, base, bulky = {}, edits = {}, native = null }) {
   const names = Object.keys(files).filter(isSource);
   if (!names.length) return { problem: "none" };
   const whole = "App.js" in files && "src/bayit/Bayit.js" in files;
   const next = whole ? {} : { ...edits };
+  const kept = olderCompiler(files, base) ? COMPILER.filter((p) => p in files) : [];
   for (const path of names) {
+    if (kept.includes(path)) continue;
     const text = cleanText(files[path]);
     const same = path in bulky ? bulky[path] === hashOf(text) : base[path] === text;
     if (same) delete next[path];
@@ -311,6 +327,7 @@ function planOwnUpdate({ files, base, bulky = {}, edits = {}, native = null }) {
   const print = files["bayit.json"] ? readPrint(files["bayit.json"]) : nativePrint(files);
   return {
     whole,
+    kept,
     edits: next,
     ...countChanges(next, base, bulky),
     dropped: whole ? Object.keys(edits).filter((p) => !(p in next)) : [],
