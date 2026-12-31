@@ -39,6 +39,14 @@ const nativeOf = () => {
     return {};
   }
 };
+/** Can a package's own Objective-C run here (scripts/langs/objcRuntime.js)? On an iPhone, in a build with that bridge. */
+const objcHere = () => {
+  try {
+    return require("./native/runtime.js").canRunObjc();
+  } catch (e) {
+    return false;
+  }
+};
 const patchesOf = (app) => parsePatches((app.patches || []).map((p) => p.text));
 const getterOf = (app, fetchFn, pinned = true) => {
   const get = npmGetter(fetchFn, { hash: phoneHash });
@@ -152,7 +160,7 @@ export async function addNpm(app, spec, { fetchFn = web } = {}) {
   const asked = importsInUse(app)[name] || [];
   let r;
   try {
-    r = await installPackage(`${name}@${range}`, have, getterOf(app, fetchFn, false), null, { patches: patchesOf(app), native, paths: [...new Set([...asked, ...(sub ? [sub] : [])])] });
+    r = await installPackage(`${name}@${range}`, have, getterOf(app, fetchFn, false), null, { patches: patchesOf(app), native, objc: objcHere(), paths: [...new Set([...asked, ...(sub ? [sub] : [])])] });
   } catch (e) {
     if (!(e instanceof NeedsBuildError)) throw e;
     const pkg = e.pkg || name;
@@ -199,7 +207,7 @@ export async function installNeeded(app, { lang = appLang(app), fetchFn = web, o
     const paths = importsInUse(app);
     // A project's package.json lists its tools and its server too.
     const wanted = app.paths ? Object.fromEntries(Object.entries(app.packages).filter(([n]) => paths[n])) : app.packages;
-    const r = await installManifest(wanted, await loadAppPackages(app.id), getterOf(app, fetchFn), { patches: patchesOf(app), native: nativeOf(), paths });
+    const r = await installManifest(wanted, await loadAppPackages(app.id), getterOf(app, fetchFn), { patches: patchesOf(app), native: nativeOf(), objc: objcHere(), paths });
     await saveAppPackages(app.id, r.packages);
     failed.push(...r.failed.map((f) => `${f.name}: ${f.error}`));
     patch = { ...patch, ...withLock({ ...app, ...patch }, { npm: { ...(app.packageLock?.npm || {}), ...lockOf(r.packages) } }) };

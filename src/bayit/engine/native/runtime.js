@@ -27,6 +27,9 @@ const OBJC_ONLY = ["cfunc", "symbol", "block", "delegate", "loadFramework", ...S
 const JAVA_ONLY = ["context", "activity", "proxy", "find"];
 const CALLBACK_ID = /^cb_[A-Za-z0-9_]{1,40}$/;
 const strings = (a, max = 40) => (Array.isArray(a) ? a.slice(0, max).map(String) : []);
+/** A package's own Objective-C runs over this bridge from version 6 on (scripts/langs/objcRuntime.js). */
+export const canRunObjc = () => Platform.OS === "ios" && Native?.bridgeVersion >= 6;
+
 export const runtimeLang = () => (Platform.OS === "ios" ? "objc" : Platform.OS === "android" ? "java" : null);
 
 /** A Swift function by name (SASwiftCall.m): finding it, its types, and the call itself. */

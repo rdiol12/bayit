@@ -1093,6 +1093,9 @@ self.__rnKit = function (k) {
     k.ask("dialog", Object.assign({ title: title == null ? "" : String(title), message: message == null ? "" : String(message), buttons: list.map(function (b) { return { text: String(b.text || ""), style: b.style || null }; }) }, more || {}))
       .then(function (r) { var b = r && list[r.index]; if (b && isFn(b.onPress)) b.onPress(r.text); else if (!list.length && more && isFn(more.done)) more.done(r && r.text); }, noop);
   }
+  var device = new Emitter();
+  var own = start.__natives || { any: false, get: noop, view: noop };
+  if (own.any) own.start(function (n, body) { device.emit(n, body); }, { reload: function () { api.reload && api.reload(); }, exit: function () { api.close(); }, log: function (t) { console.log(t); } });
   Object.assign(rn, {
     Animated: Animated, Easing: Easing, PanResponder: PanResponder, Pressable: Pressable,
     Image: Image, ImageBackground: ImageBackground, FlatList: List, SectionList: List, VirtualizedList: List, VirtualizedSectionList: List,
@@ -1115,17 +1118,18 @@ self.__rnKit = function (k) {
     InteractionManager: { runAfterInteractions: function (f) { var id = null; var p = new Promise(function (r) { id = setTimeout(function () { r(f ? (isFn(f) ? f() : f.gen ? f.gen() : undefined) : undefined); }, 0); }); return { then: p.then.bind(p), done: noop, cancel: function () { clearTimeout(id); } }; }, createInteractionHandle: function () { return 1; }, clearInteractionHandle: noop, setDeadline: noop },
     LayoutAnimation: { configureNext: noop, create: function () { return {}; }, easeInEaseOut: noop, linear: noop, spring: noop, Presets: { easeInEaseOut: {}, linear: {}, spring: {} }, Types: {}, Properties: {} },
     AccessibilityInfo: ["isReduceMotionEnabled", "isScreenReaderEnabled", "isBoldTextEnabled", "isGrayscaleEnabled", "isInvertColorsEnabled", "isReduceTransparencyEnabled", "prefersCrossFadeTransitions"].reduce(function (o, n) { o[n] = function () { return Promise.resolve(false); }; return o; }, { addEventListener: function () { return { remove: noop }; }, announceForAccessibility: noop, setAccessibilityFocus: noop, sendAccessibilityEvent: noop, getRecommendedTimeoutMillis: function (n) { return Promise.resolve(n); } }),
-    NativeModules: new Proxy({}, { get: function () { return undefined; } }),
-    TurboModuleRegistry: { get: function () { return null; }, getEnforcing: function (n) { throw new Error("ב-" + n + " יש קוד של iPhone או Android, ואין אותו בבית"); } },
-    NativeEventEmitter: Emitter, DeviceEventEmitter: new Emitter(), NativeAppEventEmitter: new Emitter(),
+    // A package's own Objective-C, when it runs here (objcModules.js).
+    NativeModules: new Proxy({}, { get: function (t, n) { return own.get(n); }, has: function (t, n) { return !!own.get(n); } }),
+    TurboModuleRegistry: { get: function (n) { return own.get(n) || null; }, getEnforcing: function (n) { if (own.get(n)) return own.get(n); throw new Error("ב-" + n + " יש קוד של iPhone או Android, ואין אותו בבית"); } },
+    NativeEventEmitter: own.any ? own.Emitter(Emitter, device) : Emitter, DeviceEventEmitter: device, NativeAppEventEmitter: device,
     UIManager: { getViewManagerConfig: function () { return null; }, hasViewManagerConfig: function () { return false; }, setLayoutAnimationEnabledExperimental: noop, dispatchViewManagerCommand: noop, measure: function (n, f) { if (n && n.measure) n.measure(f); }, measureInWindow: function (n, f) { if (n && n.measureInWindow) n.measureInWindow(f); } },
-    requireNativeComponent: MissingPart, findNodeHandle: function (r) { return r || null; }, processColor: function (c) { return c; },
+    requireNativeComponent: function (n) { return own.view(n, React) || MissingPart(n); }, findNodeHandle: function (r) { return r || null; }, processColor: function (c) { return c; },
     PlatformColor: function (n) { return { systemBlue: "#007AFF", systemRed: "#FF3B30", systemGreen: "#34C759", systemOrange: "#FF9500", systemYellow: "#FFCC00", systemGray: "#8E8E93", label: state.scheme === "dark" ? "#FFFFFF" : "#000000", secondaryLabel: "#8E8E93", systemBackground: state.scheme === "dark" ? "#000000" : "#FFFFFF", separator: "#C6C6C8" }[n] || "#8E8E93"; },
     DynamicColorIOS: function (o) { return state.scheme === "dark" ? o.dark : o.light; },
     LogBox: { ignoreLogs: noop, ignoreAllLogs: noop, install: noop, uninstall: noop }, YellowBox: { ignoreWarnings: noop }, Systrace: { beginEvent: noop, endEvent: noop }, DevSettings: { addMenuItem: noop, reload: noop }, Settings: { get: noop, set: noop, watchKeys: noop, clearWatch: noop },
     AppRegistry: { registerComponent: function (n, f) { k.registered = f; return n; }, registerRunnable: noop, runApplication: noop, setWrapperComponentProvider: noop },
     PermissionsAndroid: { PERMISSIONS: new Proxy({}, { get: function (t, n) { return String(n); } }), RESULTS: { GRANTED: "granted", DENIED: "denied", NEVER_ASK_AGAIN: "never_ask_again" }, check: function () { return Promise.resolve(true); }, request: function () { return Promise.resolve("granted"); }, requestMultiple: function (l) { return Promise.resolve(l.reduce(function (o, n) { o[n] = "granted"; return o; }, {})); } },
-    PushNotificationIOS: {}, codegenNativeComponent: MissingPart, codegenNativeCommands: function () { return {}; }, ReactNativeVersion: { version: { major: 0, minor: 88, patch: 2 }, getVersionString: function () { return "0.88.2"; } },
+    PushNotificationIOS: {}, codegenNativeComponent: function (n) { return own.view(n, React) || MissingPart(n); }, codegenNativeCommands: function () { return {}; }, ReactNativeVersion: { version: { major: 0, minor: 88, patch: 2 }, getVersionString: function () { return "0.88.2"; } },
     ViewPropTypes: {}, TextPropTypes: {}, ColorPropType: {}, EdgeInsetsPropType: {}, PointPropType: {}, ImagePropTypes: {},
   });
   rn.Platform.Version = start.osVersion || (start.os === "android" ? 35 : "26.0");

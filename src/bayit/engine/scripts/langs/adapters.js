@@ -1373,7 +1373,7 @@ const JSX = String.raw`
       var pkFile = function (files, p) {
         p = pkNorm(p);
         var ends = [".native.js", ".native.ts", ".native.tsx", "", ".js", ".cjs", ".mjs", ".jsx", ".json", ".ts", ".tsx"];
-        var c = ends.map(function (e) { return p + e; }).concat(ends.slice(4).map(function (e) { return (p ? p + "/" : "") + "index" + e; }));
+        var c = ends.map(function (e) { return p + e; }).concat(ends.slice(0, 3).concat(ends.slice(4)).map(function (e) { return (p ? p + "/" : "") + "index" + e; }));
         if (/\.[cm]?jsx?$/.test(p)) c.push(p.replace(/\.[cm]?jsx?$/, ".ts"), p.replace(/\.[cm]?jsx?$/, ".tsx"));
         for (var i = 0; i < c.length; i++) if (c[i] && files[c[i]] !== undefined) return c[i];
         if (files[p + "/package.json"] !== undefined) {

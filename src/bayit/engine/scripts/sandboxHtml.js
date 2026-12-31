@@ -27,11 +27,17 @@ import { PHONE_KIT_SRC } from "./langs/phoneKit.js";
 import { WIND_KIT } from "./langs/windKit.js";
 import { ROUTER_KIT } from "./langs/routerKit.js";
 import { UI_KIT } from "./langs/uiKit.js";
+import { OBJC_COMPILER } from "./langs/objcCompiler.js";
+import { OBJC_RUNTIME } from "./langs/objcRuntime.js";
+import { OBJC_MODULES } from "./langs/objcModules.js";
+import { IOS_CONSTANTS } from "./langs/iosConstants.generated.js";
 
 /** Each extra language's code: its runtime, then how the sandbox runs it. */
 export const LANG_SOURCES = Object.fromEntries([
   // Whole apps in Python, Lua and Ruby (screens too).
   ["ui", UI_KIT],
+  // Packages that bring their own Objective-C.
+  ["objc", `${OBJC_COMPILER}\n;${OBJC_RUNTIME}\n;${OBJC_MODULES}\n;self.__iosNumbers = ${JSON.stringify(IOS_CONSTANTS)};self.__sandboxLangs.objc = {};`],
   ...Object.keys(LANG_ADAPTERS).map((lang) => [
     lang,
     // React apps also get Expo UI's modifiers (SwiftUI / Jetpack Compose), more of
@@ -992,6 +998,7 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           self.XMLHttpRequest = net.XMLHttpRequest;
           self.WebSocket = net.WebSocket;
           var begin = function () { session = self.__sandboxLangs.jsx.session(m, function (msg) { postMessage(msg); }, makeApi); };
+          var go = function () {
           if (m.wantsDb && self.__installLang) {
             // The app keeps a database: open it first, then draw.
             self.__installLang("sql");
@@ -1000,6 +1007,14 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
                 postMessage({ type: "error", where: "start", error: String((err && err.message) || err) });
               });
           } else begin();
+          };
+          var own = Object.keys(m.packages || {}).filter(function (n) { return m.packages[n].objc; });
+          // A package with its own Objective-C: its classes and constants first, then the app.
+          if (own.length && m.os === "ios" && self.__installLang) {
+            self.__installLang("objc");
+            self.__objcModules({ packages: m.packages, names: own, objc: makeBridge("objc"), version: m.osVersion, report: function (t) { postMessage({ type: "log", level: "warn", text: t }); } })
+              .then(function (x) { m.__natives = x; go(); }, function (err) { postMessage({ type: "error", where: "start", error: String((err && err.message) || err) }); go(); });
+          } else go();
         } else if (session && m.type === "event") session.event(m.h, m.args);
         else if (session && m.type === "data") session.data(m.data, m.appStore);
         else if (session && m.type === "env") session.env(m);
@@ -1043,7 +1058,7 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
       if (s) { clearInterval(s.timer); s.worker.terminate(); }
       var worker;
       try {
-        var need = langsOf({ lang: "jsx", modules: m.modules }).concat(m.wantsDb ? ["sql"] : []);
+        var need = langsOf({ lang: "jsx", modules: m.modules }).concat(m.wantsDb ? ["sql"] : [], m.os === "ios" && Object.keys(m.packages || {}).some(function (n) { return m.packages[n].objc; }) ? ["objc"] : []);
         // An app that is all in another language. The whole Python comes with the app, not from here.
         if (m.lang && m.lang !== "jsx") {
           need.push("ui");

@@ -187,6 +187,30 @@ export const hasNativeCode = (paths) =>
       (/\.(podspec|swift|m|mm|kt|java|gradle)$/i.test(p) || /^(ios|android|cpp)\//.test(p)),
   );
 
+// Apple's frameworks and React Native itself: what a package's own code may lean on.
+const OWN_PODS = /^(React|RCT|Yoga|hermes|fmt|glog|boost|DoubleConversion|fast_float|SocketRocket|FBLazyVector)/;
+const ASIDE = /(^|\/)(examples?|demos?|samples?|tests?|__tests__|\w*Tests|docs|playground|fixtures|macos|osx|windows|tvos|watchos|Pods|node_modules)([-_ ][^/]*)?\//i;
+const CPP = /\bnamespace\s+\w+|\bstd::|\bjsi::|\btemplate\s*</;
+/**
+ * The package's own Objective-C, when all of it can run in the sandbox
+ * (scripts/langs/objcRuntime.js): it needs no library from elsewhere, and its
+ * modules are written in Objective-C. Returns { path: text } or null.
+ */
+export function objcSourceOf(rawFiles) {
+  const read = (p) => (typeof rawFiles[p] === "string" ? rawFiles[p] : strFromU8(rawFiles[p]));
+  const paths = Object.keys(rawFiles).filter((p) => !ASIDE.test(p));
+  for (const p of paths.filter((x) => /\.podspec$/.test(x))) {
+    if (/^[^#\n]*\b(spm_dependency|(?!install_)\w+_dependency\s*\()/m.test(read(p))) return null;
+    for (const m of read(p).matchAll(/^[^#\n]*\.(?:\w+_)?dependency\s*\(?\s*["']([^"']+)/gm)) if (!OWN_PODS.test(m[1])) return null;
+  }
+  const out = {};
+  let size = 0;
+  for (const p of paths) if (/\.(h|m|mm)$/.test(p) && !/^(android|cpp|windows|macos)\//.test(p)) size += (out[p] = read(p)).length;
+  const code = Object.entries(out).filter(([p, s]) => /\.mm?$/.test(p) && !CPP.test(s.replace(/#\s*if(def)?\s+RCT_NEW_ARCH_ENABLED[\s\S]*?#\s*(else|endif)|-\s*\(std::shared_ptr<[\s\S]*?\n\}/g, "")));
+  if (size > 1536 * 1024 || !code.some(([, s]) => /\bRCT_EXPORT_MODULE\b/.test(s)) || code.some(([, s]) => /\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(s))) return null;
+  return out;
+}
+
 // ---- resolving inside a package (the sandbox follows `entries` and `links`) ----
 // Read in the order the package wrote them, except that "require" goes before "import".
 const CONDITIONS = new Set(["react-native", "browser", "require", "default", "import"]);
@@ -231,6 +255,7 @@ export function fileOf(files, p) {
   const tries = [
     ...PHONE_ENDINGS.map((e) => p + e),
     ...ENDINGS.map((e) => p + e),
+    ...(p ? PHONE_ENDINGS.map((e) => `${p}/index${e}`) : []),
     ...(p ? ENDINGS.slice(1).map((e) => `${p}/index${e}`) : ENDINGS.slice(1).map((e) => `index${e}`)),
     ...(bare ? [`${bare}.ts`, `${bare}.tsx`] : []),
   ];
@@ -347,11 +372,14 @@ const smaller = (files, f) => {
  * the user adds). Returns { version, main, entries, links, files,
  * deps: { name: { range, subs, optional } } }.
  */
-export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false, soft = false } = {}) {
+export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false, soft = false, objc = false } = {}) {
   const paths = Object.keys(rawFiles);
-  if (hasNativeCode(paths)) throw new NeedsBuildError(name);
+  const own = hasNativeCode(paths) ? objc && objcSourceOf(rawFiles) : undefined;
+  if (own !== undefined && !own) throw new NeedsBuildError(name);
   const text = {};
   for (const p of paths) if (keeps(p) || p === "package.json") text[p] = typeof rawFiles[p] === "string" ? rawFiles[p] : strFromU8(rawFiles[p]);
+  // Its Objective-C runs, so its files for iPhone ("index.ios.js") are the ones to open.
+  if (own) for (const p of Object.keys(text)) if (/\.ios\.(js|ts|tsx)$/.test(p)) text[p.replace(".ios.", ".native.")] = text[p];
   let pj = {};
   try {
     pj = JSON.parse(text["package.json"] || "{}");
@@ -452,12 +480,14 @@ export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false,
     }
     // Babel puts this one in what it writes, and packages forget to say they need it.
     if (declared[d] === undefined && d === "@babel/runtime") declared[d] = "^7.0.0";
+    // React Native brings this one, and packages lean on that.
+    if (declared[d] === undefined && d === "invariant") declared[d] = "^2.2.4";
     if (declared[d] !== undefined) {
       const optional = pj.dependencies?.[d] === undefined && (pj.optionalDependencies?.[d] !== undefined || pj.peerDependenciesMeta?.[d]?.optional === true);
       deps[d] = { range: declared[d], subs: dSubs, ...(optional ? { optional: true } : {}) };
     }
   }
-  return { version: pj.version || "0.0.0", main: main || null, entries, links, files: keep, deps };
+  return { version: pj.version || "0.0.0", main: main || null, entries, links, files: keep, deps, ...(own ? { objc: own } : {}) };
 }
 
 // ---- the app's package.json and patch files ----
@@ -556,7 +586,7 @@ export function applyPatch(files, diffs, name) {
 }
 
 export const sizeOf = (pkgs) =>
-  Object.values(pkgs || {}).reduce((n, p) => n + Object.values(p.files || {}).reduce((m, c) => m + String(c).length, 0), 0);
+  Object.values(pkgs || {}).reduce((n, p) => n + Object.values({ ...p.files, ...p.objc }).reduce((m, c) => m + String(c).length, 0), 0);
 
 /** "name@1.2.3" -> "name", "name" -> "name": the package a key in the store is. */
 export const nameOfKey = (key) => {
@@ -573,7 +603,7 @@ const hasSubs = (have, subs) => [...subs].every((x) => (have.entries ? have.entr
  * for an opened file, pass first: { bytes } and the name is read from it.
  * paths: parts of it the app's code imports ("app" of "firebase/app").
  */
-export async function installPackage(spec, installed, get, first = null, { patches = {}, native = {}, paths = [], away = null } = {}) {
+export async function installPackage(spec, installed, get, first = null, { patches = {}, native = {}, paths = [], away = null, objc = false } = {}) {
   let out = { ...(installed || {}) };
   const patched = [];
   // A package with a patch file gets it before anything is traced.
@@ -678,11 +708,11 @@ export async function installPackage(spec, installed, get, first = null, { patch
     let pkg;
     try {
       await download(n);
-      pkg = trimPackage(n.files, { name: n.name, subs: n.subs, all: n.user && !n.small && !paths.length, soft: !n.user });
+      pkg = trimPackage(n.files, { name: n.name, subs: n.subs, all: n.user && !n.small && !paths.length, soft: !n.user, objc });
       // Everything it exports is too much: only what is asked for.
       if (n.user && !n.small && !PROVIDED.includes(n.name) && sizeOf({ x: pkg }) > MAX_PACKAGE_BYTES / 2) {
         n.small = true;
-        pkg = trimPackage(n.files, { name: n.name, subs: n.subs });
+        pkg = trimPackage(n.files, { name: n.name, subs: n.subs, objc });
       }
     } catch (e) {
       if (n.optional && !(e instanceof HashError)) {
@@ -731,6 +761,7 @@ export async function installPackage(spec, installed, get, first = null, { patch
       entries: n.pkg.entries,
       ...(Object.keys(n.pkg.links).length ? { links: n.pkg.links } : {}),
       files: n.pkg.files,
+      ...(n.pkg.objc ? { objc: n.pkg.objc } : {}),
       deps: deps.map(([, x]) => x.key),
       ...(Object.keys(use).length ? { use } : {}),
       user: n.user || !!was?.user,
@@ -761,7 +792,7 @@ function prune(all) {
  * (or doesn't fit the range). paths: { name: [parts the app imports] }.
  * Returns { packages, added, failed: [{ name, error }] }.
  */
-export async function installManifest(manifest, installed, get, { patches = {}, native = {}, paths = {} } = {}) {
+export async function installManifest(manifest, installed, get, { patches = {}, native = {}, paths = {}, objc = false } = {}) {
   let pkgs = { ...(installed || {}) };
   const added = [];
   const failed = [];
@@ -770,7 +801,7 @@ export async function installManifest(manifest, installed, get, { patches = {}, 
     if (native[name]) continue;
     if (pkgs[name]?.user && fitsRange(pkgs[name].version, range) && !patches[name] && hasSubs(pkgs[name], paths[name] || [])) continue;
     try {
-      const r = await installPackage(`${name}@${range}`, pkgs, get, null, { patches, native: { ...native, ...needsBuild }, paths: paths[name] || [], away: needsBuild });
+      const r = await installPackage(`${name}@${range}`, pkgs, get, null, { patches, native: { ...native, ...needsBuild }, paths: paths[name] || [], away: needsBuild, objc });
       pkgs = r.packages;
       added.push(...r.added);
     } catch (e) {
@@ -803,7 +834,7 @@ export function removePackage(installed, name) {
 // ---- the exact versions and hashes of an app's packages, for sharing it ----
 /** { key: [version, integrity] } of everything installed from a registry. */
 export const lockOf = (installed) =>
-  Object.fromEntries(Object.entries(installed || {}).filter(([, p]) => p.integrity).map(([k, p]) => [k, [p.version, p.integrity]]));
+  Object.fromEntries(Object.entries(installed || {}).filter(([, p]) => p.integrity).map(([k, p]) => [k, [p.version, p.integrity, ...(p.objc ? ["objc"] : [])]]));
 
 /**
  * The same getter, but what the lock lists comes in that exact version and

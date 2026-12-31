@@ -212,7 +212,7 @@ export function cleanPackageLock(lock) {
   if (isObject(lock.npm)) {
     out.npm = {};
     for (const [k, v] of Object.entries(lock.npm).slice(0, 500)) {
-      if (PKG_NAME.test(k.replace(/(.)@[\w.+-]+$/, "$1")) && Array.isArray(v) && /^[\w.+-]{1,60}$/.test(v[0]) && /^sha512-[A-Za-z0-9+/=]{80,100}$/.test(v[1])) out.npm[k] = [v[0], v[1]];
+      if (PKG_NAME.test(k.replace(/(.)@[\w.+-]+$/, "$1")) && Array.isArray(v) && /^[\w.+-]{1,60}$/.test(v[0]) && /^sha512-[A-Za-z0-9+/=]{80,100}$/.test(v[1])) out.npm[k] = [v[0], v[1], ...(v[2] === "objc" ? ["objc"] : [])];
     }
   }
   if (isObject(lock.py)) {
