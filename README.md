@@ -220,7 +220,7 @@ Bayit's own code is open too. **הגדרות בית ← הקוד של בית** (
 - **Share Bayit**: one `.zip` with all of its JavaScript, your changes included. It holds code only: your data, sign-ins and apps are never read for it.
 - **Update from a file**: a `.zip` that someone shared, a zip of this project, or only the `.js` files that changed, in their folders (`src/...`).
 - **Update from GitHub**: the newest code on this project's `main`. A copy of the project puts its own address in `src/bayit/own/files.js`.
-- **Edit the code**: any file under `src/`, in the code editor. "Run the changes" opens Bayit again with them.
+- **Edit the code**: any file under `src/`, in the code editor: tabs, search and replace in every file, jump to where a name is made, and mistakes marked at their line. What you type is kept by itself, and "Run" opens Bayit again with it.
 
 A file someone gives you runs as Bayit itself, with access to everything in it, so load files from people you trust.
 

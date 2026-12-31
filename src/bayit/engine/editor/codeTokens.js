@@ -1,6 +1,6 @@
-// Syntax colors for the code editor: splits code into tokens (keyword,
-// string, comment…) for each language, and lays extra marks over them
-// (search matches, the error line, the matching bracket). Pure functions.
+// Syntax colors for code that is shown, not edited (the preview in a form):
+// splits it into tokens (keyword, string, comment…) for each language. The
+// open editor colors by itself (surfacePage.js) with the same CODE_COLORS.
 
 const JS_KEYWORDS = new Set(
   ("await break case catch class const continue debugger default delete do else export extends finally for from " +
@@ -183,70 +183,6 @@ function tokenizeHtml(src) {
 export function tokenize(code, lang = "js") {
   const src = String(code ?? "");
   return lang === "html" ? tokenizeHtml(src) : tokenizeScript(src, lang);
-}
-
-/**
- * Lays marks over tokens: ranges [{ start, end, mark }] split the tokens
- * they cover, and each piece gets `marks` (the marks covering it).
- */
-export function decorate(tokens, ranges) {
-  const list = (ranges || []).filter((r) => r && r.end > r.start).sort((a, b) => a.start - b.start);
-  if (!list.length) return tokens;
-  const cuts = new Set();
-  list.forEach((r) => {
-    cuts.add(r.start);
-    cuts.add(r.end);
-  });
-  const out = [];
-  let pos = 0;
-  for (const tok of tokens) {
-    const end = pos + tok.text.length;
-    const inside = [...cuts].filter((c) => c > pos && c < end).sort((a, b) => a - b);
-    let from = pos;
-    for (const cut of [...inside, end]) {
-      const marks = list.filter((r) => r.start <= from && r.end >= cut).map((r) => r.mark);
-      out.push({ text: tok.text.slice(from - pos, cut - pos), type: tok.type, marks: marks.length ? marks : undefined });
-      from = cut;
-    }
-    pos = end;
-  }
-  return out;
-}
-
-const OPEN = { "(": ")", "[": "]", "{": "}" };
-const CLOSE = { ")": "(", "]": "[", "}": "{" };
-
-/**
- * The bracket next to the cursor and the one that matches it, as two
- * positions, or null. Brackets inside strings and comments are skipped.
- */
-export function matchBracket(code, cursor, lang = "js") {
-  const src = String(code ?? "");
-  if (lang === "html") return null;
-  // Positions of brackets that are real code.
-  const real = [];
-  let pos = 0;
-  for (const tok of tokenize(src, lang)) {
-    if (tok.type === "bracket") for (let k = 0; k < tok.text.length; k++) real.push(pos + k);
-    pos += tok.text.length;
-  }
-  const isReal = new Set(real);
-  const at = [cursor - 1, cursor].find((p) => isReal.has(p) && (OPEN[src[p]] || CLOSE[src[p]]));
-  if (at === undefined) return null;
-  const ch = src[at];
-  const forward = !!OPEN[ch];
-  const want = forward ? OPEN[ch] : CLOSE[ch];
-  let depth = 0;
-  const idx = real.indexOf(at);
-  for (let k = idx + (forward ? 1 : -1); k >= 0 && k < real.length; k += forward ? 1 : -1) {
-    const c = src[real[k]];
-    if (c === ch) depth += 1;
-    else if (c === want) {
-      if (depth === 0) return [at, real[k]];
-      depth -= 1;
-    }
-  }
-  return null;
 }
 
 // Colors per token type, for a dark and a light code surface.

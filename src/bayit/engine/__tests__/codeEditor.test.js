@@ -1,8 +1,8 @@
-import { tokenize, decorate, matchBracket } from "../editor/codeTokens.js";
+import { tokenize } from "../editor/codeTokens.js";
+import { SURFACE_JS, applyChanges, surfaceHtml } from "../editor/surfacePage.js";
 import {
-  smartType, typeKey, indent, outdent, toggleComment, moveCursor, lineStart, lineOf,
-  emptyHistory, record, undo, redo, findAll, nextMatch, replaceAll, diffEdit,
-} from "../editor/codeEdit.js";
+  declarationIn, exportsOf, findDefinition, importEdit, importProblems, importsOf, matchFiles, projectSuggestions, exportIndex, replaceInFiles, searchFiles, searchPattern,
+} from "../editor/codeNav.js";
 
 const types = (code, lang) => tokenize(code, lang).filter((t) => t.text.trim()).map((t) => [t.text.trim(), t.type]);
 
@@ -31,92 +31,107 @@ describe("tokenize", () => {
   });
 });
 
-test("decorate splits tokens under marks", () => {
-  const out = decorate(tokenize("const total"), [{ start: 2, end: 8, mark: "find" }]);
-  expect(out.map((t) => t.text).join("")).toBe("const total");
-  expect(out.filter((t) => t.marks).map((t) => t.text).join("")).toBe("nst to");
-});
-
-test("matching bracket, skipping strings", () => {
-  const code = 'f(a, "(", [1]) ';
-  expect(matchBracket(code, 2)).toEqual([1, 13]);
-  expect(matchBracket(code, 14)).toEqual([13, 1]);
-  expect(matchBracket(code, 4)).toBeNull();
-});
-
-describe("smart typing", () => {
-  test("closes brackets and quotes", () => {
-    expect(smartType("f", "f(", 1)).toEqual({ text: "f()", cursor: 2 });
-    expect(smartType("x = ", 'x = "', 4)).toEqual({ text: 'x = ""', cursor: 5 });
-    expect(smartType("don", "don'", 3)).toBeNull();
+describe("the page code is typed in", () => {
+  test("its script can be read, and survives being put in a page", () => {
+    expect(() => new Function(SURFACE_JS)).not.toThrow();
+    expect(SURFACE_JS).not.toMatch(/`|\$\{/);
+    const html = surfaceHtml('var a = "</script><!--";', "#000");
+    expect(html).toContain('var a = "<\\/script><\\!--";');
+    expect(html.match(/<script>/g)).toHaveLength(2);
   });
-  test("steps over a closer that is there", () => {
-    expect(smartType("f()", "f())", 2)).toEqual({ text: "f()", cursor: 3 });
-  });
-  test("backspace removes an empty pair", () => {
-    expect(smartType("f()", "f)", 2)).toEqual({ text: "f", cursor: 1 });
-  });
-  test("enter keeps the indent and opens blocks", () => {
-    expect(smartType("  a", "  a\n", 3)).toEqual({ text: "  a\n  ", cursor: 6 });
-    expect(smartType("if (x) {}", "if (x) {\n}", 8)).toEqual({ text: "if (x) {\n  \n}", cursor: 11 });
-    expect(smartType("def f():", "def f():\n", 8, "python")).toEqual({ text: "def f():\n  ", cursor: 11 });
-    expect(smartType("a", "a\n", 1)).toBeNull();
-  });
-  test("a paste is left alone", () => {
-    expect(smartType("a", "a(b)", 1)).toBeNull();
-  });
-  test("diffEdit finds the change with repeated letters", () => {
-    expect(diffEdit("aa", "aaa", 1)).toEqual({ at: 1, removed: 0, inserted: "a" });
+  test("changes are put in the app's copy", () => {
+    expect(applyChanges("abcdef", [[0, 1, "X"], [3, 3, "--"], [5, 6, ""]])).toBe("Xbc--de");
+    expect(applyChanges("", [[0, 0, "a\nb"]])).toBe("a\nb");
   });
 });
 
-describe("keys and lines", () => {
-  test("coding keys", () => {
-    expect(typeKey("ab", { start: 1, end: 1 }, "(")).toEqual({ text: "a()b", sel: { start: 2, end: 2 } });
-    expect(typeKey("ab", { start: 0, end: 2 }, '"')).toEqual({ text: '"ab"', sel: { start: 1, end: 3 } });
-    expect(typeKey("a;", { start: 1, end: 1 }, ";").text).toBe("a;;");
+const files = {
+  "src/a.js": 'import React, { useState as use } from "react";\nimport Card, { size, big as large } from "./parts/card.js";\nimport * as nav from "./nav";\n\nexport default function A() {\n  const [open, setOpen] = use(size);\n  return large(open);\n}\n',
+  "src/parts/card.js": 'export const size = 3;\nexport function big(x) {\n  return x;\n}\nconst Card = () => null;\nexport default Card;\nexport * from "../more.js";\n',
+  "src/more.js": "export const { one, two: second } = {};\nexport class Thing {}\nconst inner = 1;\nexport { inner as outer };\n",
+  "src/nav.js": "module.exports = { go, back: 1 };\n",
+};
+const project = {
+  read: (p) => files[p] ?? null,
+  resolve: (from, name) => {
+    const at = new URL(name, `file:///${from}`).pathname.slice(1);
+    return [at, `${at}.js`].find((p) => p in files) || null;
+  },
+  hasPackage: (n) => n === "react",
+};
+
+describe("moving between files", () => {
+  test("imports", () => {
+    expect(importsOf(files["src/a.js"]).map(({ from, def, star, names }) => [from, def, star, names.map((n) => `${n.imported}>${n.name}`).join()])).toEqual([
+      ["react", "React", null, "useState>use"], ["./parts/card.js", "Card", null, "size>size,big>large"], ["./nav", null, "nav", ""],
+    ]);
+    expect(importsOf('const { a, b: c } = api.require("utils");')[0].names).toEqual([{ imported: "a", name: "a" }, { imported: "b", name: "c" }]);
+    expect(importsOf('import "./setup.js";')[0].from).toBe("./setup.js");
   });
-  test("indent and outdent lines", () => {
-    expect(indent("a\nb", { start: 0, end: 3 }).text).toBe("  a\n  b");
-    expect(outdent("  a\n  b", { start: 0, end: 7 }).text).toBe("a\nb");
-    expect(indent("a", { start: 1, end: 1 })).toEqual({ text: "a  ", sel: { start: 3, end: 3 } });
+  test("exports", () => {
+    expect(exportsOf(files["src/more.js"]).names.sort()).toEqual(["Thing", "one", "outer", "second"]);
+    expect(exportsOf(files["src/nav.js"])).toMatchObject({ names: ["go", "back"], def: true, open: false });
+    expect(exportsOf(files["src/parts/card.js"])).toMatchObject({ def: true, stars: ["../more.js"] });
   });
-  test("toggle comment", () => {
-    const on = toggleComment("  a\n  b", { start: 0, end: 7 });
-    expect(on.text).toBe("  // a\n  // b");
-    expect(toggleComment(on.text, { start: 0, end: on.text.length }).text).toBe("  a\n  b");
-    expect(toggleComment("x = 1", { start: 0, end: 0 }, "python").text).toBe("# x = 1");
+  test("where a name is made", () => {
+    const from = (word, line = "") => findDefinition({ path: "src/a.js", text: files["src/a.js"], word, line }, project);
+    expect(from("large")).toEqual({ path: "src/parts/card.js", line: 2, col: 17, len: 3 });
+    expect(from("Card")).toMatchObject({ path: "src/parts/card.js", line: 5, len: 4 });
+    expect(from("setOpen")).toMatchObject({ path: "src/a.js", line: 6 });
+    expect(from("nav")).toMatchObject({ path: "src/nav.js", line: 1 });
+    expect(from("", 'import x from "./more.js";')).toMatchObject({ path: "src/more.js" });
+    expect(from("nothingLikeIt")).toBeNull();
+    expect(declarationIn("  handler: () => 1,", "handler")).toBe(2);
   });
-  test("cursor moves and lines", () => {
-    const text = "abc\nd\nefgh";
-    expect(moveCursor(text, 2, "down")).toBe(5);
-    expect(moveCursor(text, 5, "down")).toBe(7);
-    expect(moveCursor(text, 8, "up")).toBe(5);
-    expect(lineStart(text, 3)).toBe(6);
-    expect(lineOf(text, 7)).toEqual({ line: 3, col: 1, start: 6 });
+  test("a few letters find a file", () => {
+    expect(matchFiles(Object.keys(files), "crd")).toEqual(["src/parts/card.js"]);
+    expect(matchFiles(["x/abc.js", "x/b.js"], "b")).toEqual(["x/b.js", "x/abc.js"]);
   });
 });
 
-test("undo history joins quick typing into one step", () => {
-  let h = emptyHistory("");
-  h = record(h, "a", { start: 1, end: 1 }, { now: 1000 });
-  h = record(h, "ab", { start: 2, end: 2 }, { now: 1200 });
-  h = record(h, "ab;", { start: 3, end: 3 }, { now: 5000 });
-  h = undo(h);
-  expect(h.now.text).toBe("ab");
-  h = undo(h);
-  expect(h.now.text).toBe("");
-  h = redo(redo(h));
-  expect(h.now.text).toBe("ab;");
-  expect(undo(emptyHistory("x")).now.text).toBe("x");
+describe("mistakes in imports, before the code runs", () => {
+  const wrong = (text) => importProblems("src/b.js", text, project).map((p) => `${p.line} ${p.kind} ${p.name}`);
+  test("files, packages and names that aren't there", () => {
+    expect(wrong('import { size, second, nope } from "./parts/card.js";\nimport x from "./gone.js";\nimport y from "lodash";\nimport z from "./more.js";')).toEqual([
+      "1 name nope", "2 file ./gone.js", "3 package lodash", "4 default z",
+    ]);
+  });
+  test("nothing to say about good ones", () => {
+    expect(importProblems("src/a.js", files["src/a.js"], project)).toEqual([]);
+  });
 });
 
-test("find and replace", () => {
-  const m = findAll("Net net NET", "net");
-  expect(m).toHaveLength(3);
-  expect(findAll("Net net", "net", { caseSensitive: true })).toEqual([{ start: 4, end: 7 }]);
-  expect(nextMatch(m, 1)).toBe(1);
-  expect(nextMatch(m, 9)).toBe(0);
-  expect(nextMatch(m, 4, true)).toBe(0);
-  expect(replaceAll("a.b.c", ".", "-")).toEqual({ text: "a-b-c", count: 2 });
+describe("search in all files", () => {
+  test("where it is, and what is around it", () => {
+    const r = searchFiles(files, "size");
+    expect(r.count).toBe(3);
+    expect(r.groups[1]).toEqual({ path: "src/parts/card.js", hits: [{ line: 1, col: 14, len: 4, text: "export const size = 3;", at: 13 }] });
+    expect(searchFiles(files, "CARD", { caseSensitive: true }).count).toBe(0);
+    expect(searchFiles(files, "big", { wholeWord: true }).groups).toHaveLength(2);
+    expect(searchFiles(files, "a", {}, 5)).toMatchObject({ count: 5, more: true });
+  });
+  test("a pattern that can't be read is not a crash", () => {
+    expect(searchPattern("(", { regexp: true })).toBeNull();
+    expect(searchFiles(files, "(", { regexp: true }).count).toBe(0);
+  });
+  test("replace", () => {
+    const r = replaceInFiles(files, "size", "$1 wide");
+    expect(r.count).toBe(3);
+    expect(r.files["src/parts/card.js"]).toContain("export const $1 wide = 3;");
+    expect(replaceInFiles({ a: "x1 x2" }, "x(\\d)", "y$1", { regexp: true }).files.a).toBe("y1 y2");
+  });
+});
+
+describe("suggestions in a project", () => {
+  const index = exportIndex(files);
+  const at = (text, path = "src/b.js") => projectSuggestions(path, text, text.length, { index, resolve: project.resolve });
+  test("names of the file, nearest first", () => {
+    expect(at("const total = 1;\nconst today = 2;\nto").map((s) => s.label).slice(0, 2)).toEqual(["today", "total"]);
+  });
+  test("a name from another file comes with its import", () => {
+    const s = at("const x = 1;\nThin").find((x) => x.insert === "Thing");
+    expect(s.also).toEqual([{ at: 0, text: 'import { Thing } from "./more.js";\n' }]);
+    const text = 'import { one } from "./more.js";\nThin';
+    expect(importEdit("src/b.js", text, "Thing", "src/more.js", project.resolve)).toEqual({ at: 12, text: ", Thing" });
+  });
 });

@@ -51,6 +51,9 @@ export const bulkyPrints = () => Object.fromEntries(Object.entries(OWN_TABLE.bul
 export const bulkyFiles = () =>
   Object.fromEntries(Object.entries(OWN_TABLE.bulky).map(([p, b]) => [p, `${b.head}export const ${b.name} = ${JSON.stringify(LANG_RUNTIMES)};\n`]));
 export const nativeParts = () => OWN_TABLE.native;
+/** Is this file, or this package, in the build? (Some files are made by the build and have no source here.) */
+export const inBuild = (path) => path in OWN_TABLE.files;
+export const hasPackage = (name) => name in OWN_TABLE.packages;
 
 let transform = null;
 /** The compiler the script sandbox already carries, run here. */

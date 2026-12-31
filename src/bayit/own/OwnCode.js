@@ -3,18 +3,21 @@
  * inside it. Share its code, load it from a file or from GitHub, change any
  * file, run it, and go back. How it works is in core.js.
  */
-import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import Text from "../../shared/i18n/Text";
 import Ionicons from "../../shared/i18n/Ionicons";
 import { t, appName } from "../../shared/i18n";
 import { darkTheme as T, themedStyles } from "../../shared/theme.js";
 import { MONO } from "../../shared/monoFont.js";
-import CodeEditor from "../engine/editor/CodeEditor.js";
-import { isModule, planOwnUpdate } from "./core.js";
+import CodeWorkspace from "../engine/editor/CodeWorkspace.js";
+import { exportIndex, importProblems, lineCol, projectSuggestions } from "../engine/editor/codeNav.js";
+import { CODE_COLORS } from "../engine/editor/codeTokens.js";
+import { useScriptHost } from "../engine/scripts/ScriptHost.js";
+import { isModule, isSource, planOwnUpdate, resolveFile, workletIn } from "./core.js";
 import {
-  bulkyPrints, compileEdits, dropEdits, editsAfterBuild, forgetFailure, installEdits, nativeParts, ownSources, ownStatus, readEdits,
+  bulkyPrints, compileEdits, dropEdits, editsAfterBuild, forgetFailure, hasPackage, inBuild, installEdits, nativeParts, ownSources, ownStatus, readEdits,
   restartBayit, runBuiltInCode, runPreviousCode, saveEdits,
 } from "./store.js";
 import { fetchProject, pickProjectFile, readProjectFile, shareProject } from "./files.js";
@@ -42,48 +45,109 @@ const Row = ({ icon, label, sub, onPress, color, last, testID }) => (
   </TouchableOpacity>
 );
 
-/** Every file that can be changed, with a search in names and in the code. */
-function FilePicker({ edits, onOpen, onClose }) {
-  const [query, setQuery] = useState("");
-  const [inCode, setInCode] = useState(false);
-  const all = useMemo(() => ({ ...ownSources(), ...edits }), [edits]);
-  const names = useMemo(() => Object.keys(all).filter((p) => isModule(p) && !isMadeByScript(p)).sort(), [all]);
-  const q = query.trim();
-  const shown = !q ? names : names.filter((p) => (inCode ? all[p].includes(q) : p.toLowerCase().includes(q.toLowerCase())));
+// Names the code can use without making or importing them.
+const GLOBALS = (
+  "Array ArrayBuffer Atomics BigInt Boolean DataView Date Error EvalError Float32Array Float64Array Function Infinity Int16Array Int32Array Int8Array Intl JSON Map Math NaN Number Object " +
+  "Promise Proxy RangeError ReferenceError Reflect RegExp Set SharedArrayBuffer String Symbol SyntaxError TypeError URIError Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakRef WeakSet " +
+  "decodeURI decodeURIComponent encodeURI encodeURIComponent escape eval isFinite isNaN parseFloat parseInt undefined unescape arguments globalThis global self window " +
+  "console setTimeout clearTimeout setInterval clearInterval setImmediate clearImmediate requestAnimationFrame cancelAnimationFrame queueMicrotask performance " +
+  "fetch Headers Request Response FormData Blob File FileReader URL URLSearchParams XMLHttpRequest WebSocket AbortController AbortSignal TextEncoder TextDecoder Event EventTarget " +
+  "atob btoa structuredClone crypto navigator document location alert HermesInternal ErrorUtils process require module exports __DEV__ __dirname __filename"
+).split(" ");
+
+/** What is wrong with an import, in words. */
+const importText = (p) =>
+  p.kind === "file"
+    ? t("הקובץ {0} לא נמצא", p.name)
+    : p.kind === "package"
+      ? t("החבילה {0} לא נמצאת בבנייה הזו", p.name)
+      : p.kind === "default"
+        ? t("ב-{0} אין export default", p.from)
+        : t("{0} לא נמצא ב-{1}", p.name, p.from);
+/** The place an error message names inside a changed file: { line, col }. */
+const lineOfError = (error) => {
+  const m = new RegExp(`${error.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(\\d+):(\\d+)`).exec(`${error.message}\n${error.stack || ""}`);
+  return m ? { line: Number(m[1]), col: Number(m[2]) } : { line: 1, col: 1 };
+};
+
+/** בית's own files in the code editor. What is typed goes into the changes by itself; `onRun` runs them. */
+function Editor({ edits, start, onSave, onRun, canRun, onClose, work }) {
+  const base = ownSources();
+  const host = useScriptHost();
+  const now = useRef(edits);
+  now.current = edits;
+  const texts = useMemo(() => {
+    const out = {};
+    for (const p of Object.keys({ ...base, ...edits }).sort()) if (isModule(p) && !isMadeByScript(p)) out[p] = edits[p] ?? base[p];
+    return out;
+  }, [edits]);
+  const names = Object.keys(texts).length;
+  const files = useMemo(() => Object.keys(texts).map((path) => ({ path, lang: "jsx", changed: path in edits, canDelete: !(path in base) })), [edits, names]);
+  const project = {
+    read: (p) => texts[p] ?? null,
+    resolve: (from, name) => resolveFile(from, name, (p) => p in texts || p in base || inBuild(p)),
+    hasPackage,
+  };
+  // What other files give, for suggestions: read once, a little after the editor opened.
+  const index = useRef(null);
+  useEffect(() => {
+    const timer = setTimeout(() => (index.current = exportIndex(texts)), 900);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const save = (changes) => {
+    const next = { ...now.current };
+    for (const [path, text] of Object.entries(changes)) {
+      if (base[path] === text) delete next[path];
+      else next[path] = text;
+    }
+    now.current = next;
+    onSave(next);
+  };
+  const check = (path, text) => {
+    const out = importProblems(path, text, project).map((p) => ({ line: p.line, col: p.col, message: importText(p), severity: p.kind === "name" || p.kind === "default" ? "warning" : "error" }));
+    const w = workletIn(text);
+    if (w) out.push({ ...lineCol(text, w.index), message: t("{0}: רק בנייה יכולה להכין את זה", w.name), severity: "error" });
+    return out;
+  };
+  const add = (name, dir) => {
+    if (!name) return null;
+    const file = /\.\w+$/.test(name) ? name : `${name}.js`;
+    const path = file.startsWith("src/") ? file : `${dir || "src/bayit"}/${file.replace(/^\/+/, "")}`;
+    if (!isSource(path) || !isModule(path) || isMadeByScript(path) || path.includes("..")) return { error: t("קובץ חדש של בית הוא קובץ .js בתוך src") };
+    if (path in texts || path in base || inBuild(path)) return { error: t("כבר יש קובץ בשם הזה") };
+    save({ [path]: "" });
+    return { path };
+  };
+
   return (
-    <View style={{ flex: 1 }}>
-      <Header left={t("חזרה")} onLeft={onClose} title={t("הקבצים של בית")} />
-      <View style={{ padding: 12, gap: 8 }}>
-        <TextInput
-          style={styles.search}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={inCode ? t("חיפוש בתוך הקוד") : t("חיפוש לפי שם קובץ")}
-          placeholderTextColor={T.textSecondary}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-        <TouchableOpacity onPress={() => setInCode(!inCode)} style={styles.inline} accessibilityRole="switch" accessibilityState={{ checked: inCode }}>
-          <Ionicons name={inCode ? "checkbox" : "square-outline"} size={18} color={T.accent} />
-          <Text style={styles.sub}>{t("לחפש בתוך הקוד")}</Text>
-        </TouchableOpacity>
-      </View>
-      <FlatList
-        data={shown}
-        keyExtractor={(p) => p}
-        keyboardShouldPersistTaps="handled"
-        initialNumToRender={20}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={[styles.row, styles.rowBorder, { flexDirection: "row" }]} onPress={() => onOpen(item)}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.file, item in edits && { color: T.accent }]}>{item.split("/").pop()}</Text>
-              <Text style={styles.fileDir} numberOfLines={1}>{item.split("/").slice(0, -1).join("/")}</Text>
-            </View>
-            {item in edits ? <Ionicons name="ellipse" size={8} color={T.accent} /> : null}
-          </TouchableOpacity>
-        )}
-      />
-    </View>
+    <CodeWorkspace
+      ref={work}
+      title={t("הקבצים של בית")}
+      files={files}
+      read={(path) => texts[path] ?? null}
+      original={(path) => base[path] ?? null}
+      all={() => texts}
+      onWrite={save}
+      check={check}
+      pageCheck={{ check: true, names: true, globals: GLOBALS }}
+      resolve={project.resolve}
+      suggest={(path, text, pos) => projectSuggestions(path, text, pos, { index: index.current, resolve: project.resolve })}
+      format={host ? async (text) => {
+        const a = await host.run(text, { format: true, lang: "jsx" });
+        return a.ok ? { text: a.formatted } : { error: a.error, line: a.line };
+      } : null}
+      onAdd={add}
+      onDelete={(path) => {
+        const { [path]: _gone, ...rest } = now.current;
+        now.current = rest;
+        onSave(rest);
+      }}
+      run={{ label: t("הרצה"), onPress: () => onRun(now.current), disabled: !canRun }}
+      storeKey="code_workspace_bayit"
+      start={start}
+      onClose={onClose}
+    />
   );
 }
 
@@ -101,11 +165,12 @@ const Header = ({ left, onLeft, title, right, onRight }) => (
 
 export default function OwnCode({ visible, onClose, importUri, onImported }) {
   const insets = useSafeAreaInsets();
-  const [, refresh] = useState(0);
+  const [version, refresh] = useState(0);
   const [busy, setBusy] = useState(null);
-  const [picking, setPicking] = useState(false);
-  const [file, setFile] = useState(null); // { path, text, first } in the editor
-  const status = visible ? ownStatus() : null;
+  const [editor, setEditor] = useState(null); // open: { path?, line?, col? }
+  const workspace = useRef(null);
+  // Reading and comparing every change takes a moment: only after something changed.
+  const status = useMemo(() => (visible ? ownStatus() : null), [visible, version]);
   const again = () => refresh((n) => n + 1);
 
   /** Long work after the page had a moment to say what it does. */
@@ -130,7 +195,14 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
   const run = (files, label) =>
     work(t("מכין את הקוד…"), async () => {
       const { modules, problems } = compileEdits(files);
-      if (problems.length) return Alert.alert(t("הקוד לא הופעל"), list(problems.map(problemText)));
+      if (problems.length) {
+        const first = problems[0];
+        const there = isModule(first.path) && !isMadeByScript(first.path);
+        return Alert.alert(t("הקוד לא הופעל"), list(problems.map(problemText)), [
+          { text: t("סגירה"), style: "cancel" },
+          ...(there ? [{ text: t("לתקן"), onPress: () => showPlace(first.path, first.line ? { line: first.line } : undefined) }] : []),
+        ]);
+      }
       installEdits(saveEdits(files, label), modules);
       return restart();
     });
@@ -239,31 +311,18 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
     );
   };
 
-  const openFile = (path) => {
-    const text = status.edits.files[path] ?? ownSources()[path];
-    setPicking(false);
-    setFile({ path, text, first: text });
+  /** The editor at a place in a file. */
+  const showPlace = (path, at) => {
+    if (workspace.current) return workspace.current.open(path, at);
+    return setEditor({ path, ...at });
   };
-  const closeFile = () => {
-    if (file.text === file.first) return setFile(null);
-    return Alert.alert(t("יש שינויים שלא נשמרו"), file.path, [
-      { text: t("להמשיך לערוך"), style: "cancel" },
-      { text: t("בלי לשמור"), style: "destructive", onPress: () => setFile(null) },
-      { text: t("שמירה"), onPress: saveFile },
-    ]);
-  };
-  const saveFile = () => {
-    const files = { ...status.edits.files };
-    if (ownSources()[file.path] === file.text) delete files[file.path];
-    else files[file.path] = file.text;
-    saveEdits(files);
-    setFile(null);
+  const saveAll = (files) => {
+    try {
+      saveEdits(files);
+    } catch (e) {
+      Alert.alert(t("השינויים לא נשמרו"), String(e?.message || e));
+    }
     again();
-  };
-  const checkFile = async (text) => {
-    const { problems } = compileEdits({ ...status.edits.files, [file.path]: text }, [file.path]);
-    const p = problems[0];
-    return p ? { ok: false, error: problemText(p), line: p.line } : { ok: true };
   };
 
   const page = () => {
@@ -289,6 +348,11 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
               <Text style={[styles.big, { color: T.red }]}>{t("הקוד ששונה לא נפתח, ובית חזרה לקוד הקודם")}</Text>
               {failed.error ? <Text style={styles.error} selectable>{`${failed.error.path}: ${failed.error.message}`}</Text> : <Text style={styles.sub}>{t("בית נסגרה לפני המסך הראשון, בלי הודעת שגיאה.")}</Text>}
               <Text style={styles.sub}>{t("השינויים נשמרו, ואפשר לתקן אותם ולהפעיל שוב.")}</Text>
+              {failed.error?.path in ownSources() || failed.error?.path in edits.files ? (
+                <TouchableOpacity onPress={() => (status.stale ? putOnNewBuild() : showPlace(failed.error.path, lineOfError(failed.error)))} testID="own-code-fix">
+                  <Text style={styles.done}>{t("לפתוח את הקובץ במקום של השגיאה")}</Text>
+                </TouchableOpacity>
+              ) : null}
               <TouchableOpacity onPress={() => { forgetFailure(); again(); }}>
                 <Text style={styles.done}>{t("הבנתי")}</Text>
               </TouchableOpacity>
@@ -309,7 +373,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
             <Row icon="share-outline" label={t("שיתוף בית")} sub={t("כל הקוד של בית בקובץ אחד, עם השינויים. בלי המידע, ההתחברויות והאפליקציות שלך.")} onPress={() => work(t("מכין קובץ לשיתוף…"), () => shareProject(edits.files))} testID="own-code-share" />
             <Row icon="document-attach-outline" label={t("עדכון בית מקובץ")} sub={t("קובץ שמישהו שיתף, או zip של הפרויקט")} onPress={() => load(pickProjectFile, t("קורא את הקובץ…"))} testID="own-code-file" />
             <Row icon="logo-github" label={t("עדכון בית מ-GitHub")} sub={t("הקוד האחרון מעמוד הפרויקט, בלי להתקין מחדש")} onPress={() => load(fetchProject, t("מוריד מ-GitHub…"))} testID="own-code-github" />
-            <Row icon="code-slash-outline" label={t("עריכת הקוד של בית")} sub={t("כל המסכים והקבצים, בעורך הקוד")} onPress={() => (status.stale ? putOnNewBuild() : setPicking(true))} last testID="own-code-edit" />
+            <Row icon="code-slash-outline" label={t("עריכת הקוד של בית")} sub={t("כל המסכים והקבצים, בעורך הקוד")} onPress={() => (status.stale ? putOnNewBuild() : setEditor({}))} last testID="own-code-edit" />
           </View>
 
           {names.length ? (
@@ -320,7 +384,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
                   <TouchableOpacity
                     key={p}
                     style={[styles.row, i < arr.length - 1 && styles.rowBorder, { flexDirection: "row" }]}
-                    onPress={isModule(p) && !isMadeByScript(p) && !status.stale ? () => openFile(p) : undefined}
+                    onPress={isModule(p) && !isMadeByScript(p) && !status.stale ? () => setEditor({ path: p }) : undefined}
                     onLongPress={() =>
                       Alert.alert(p, t("להחזיר את הקובץ לקוד המובנה?"), [
                         { text: t("ביטול"), style: "cancel" },
@@ -363,16 +427,12 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
     );
   };
 
+  const codeColors = T.isDark ? CODE_COLORS.dark : CODE_COLORS.light;
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={file ? closeFile : picking ? () => setPicking(false) : onClose}>
-      <SafeAreaView style={[styles.sheet, { paddingBottom: insets.bottom ? 0 : 8 }]} testID="own-code">
-        {!visible ? null : file ? (
-          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-            <Header left={t("חזרה")} onLeft={closeFile} title={file.path.split("/").pop()} right={file.text !== file.first ? t("שמירה") : null} onRight={file.text !== file.first ? saveFile : undefined} />
-            <CodeEditor key={file.path} embedded plain value={file.text} lang="jsx" title={file.path} onDraft={(text) => setFile((f) => f && { ...f, text })} onCommit={(text) => setFile((f) => f && { ...f, text })} onCheck={checkFile} />
-          </KeyboardAvoidingView>
-        ) : picking ? (
-          <FilePicker edits={status.edits.files} onOpen={openFile} onClose={() => setPicking(false)} />
+    <Modal visible={visible} animationType="slide" onRequestClose={() => { workspace.current?.flush(); editor ? setEditor(null) : onClose(); }}>
+      <SafeAreaView style={[styles.sheet, { paddingBottom: insets.bottom ? 0 : 8 }, editor && { backgroundColor: codeColors.bg }]} testID="own-code">
+        {!visible ? null : editor ? (
+          <Editor work={workspace} edits={status.edits.files} start={editor.path ? editor : undefined} onSave={saveAll} onRun={(files) => run(files)} canRun={status.waiting} onClose={() => setEditor(null)} />
         ) : (
           page()
         )}
@@ -407,12 +467,9 @@ const styles = themedStyles(() =>
     group: { color: T.textSecondary, fontSize: 13, fontWeight: "600", marginTop: 18, marginBottom: 8, textAlign: "right" },
     // File names and errors are English, left to right in both languages.
     file: { color: T.text, fontSize: 13, fontFamily: MONO, textAlign: "left", writingDirection: "ltr" },
-    fileDir: { color: T.textSecondary, fontSize: 11, fontFamily: MONO, textAlign: "left", writingDirection: "ltr" },
     error: { color: T.text, fontSize: 12, fontFamily: MONO, textAlign: "left", writingDirection: "ltr" },
     primary: { backgroundColor: T.accent, borderRadius: 14, paddingVertical: 14, alignItems: "center", marginTop: 14 },
     primaryText: { color: "#fff", fontSize: 16, fontWeight: "700" },
-    search: { backgroundColor: T.cardBg, color: T.text, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
-    inline: { flexDirection: "row-reverse", alignItems: "center", gap: 6 },
     busy: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center" },
     busyBox: { backgroundColor: T.cardBg, borderRadius: 14, padding: 20, gap: 12, alignItems: "center", minWidth: 180 },
   }),

@@ -196,6 +196,12 @@ function resolveFile(from, name, exists) {
   return [base, `${base}.js`, `${base}/index.js`].find((p) => /\.\w+$/.test(p) && exists(p)) || null;
 }
 
+/** The first use of something only a build can prepare: { name, index }, or null. For the check while typing. */
+function workletIn(source) {
+  const m = WORKLETS.exec(withoutStrings(source).code);
+  return m ? { name: m[1], index: m.index } : null;
+}
+
 /** One file as a plain function body: import/export and JSX become calls. Lines stay where they were. */
 function compileFile(path, source, transform) {
   let code;
@@ -352,5 +358,5 @@ function carryOver({ edits, was, base, bulky = {} }) {
 
 module.exports = {
   OwnCodeError, SHARE_KIND, isSource, isModule, isNative, isComparable, isBuildFile, cleanText, hashOf, nativePrint, nativeDiff,
-  withoutStrings, requiresIn, resolveFile, compileFile, buildModules, projectRoot, isBayitCode, planOwnUpdate, countChanges, shareFiles, carryOver,
+  withoutStrings, requiresIn, resolveFile, workletIn, compileFile, buildModules, projectRoot, isBayitCode, planOwnUpdate, countChanges, shareFiles, carryOver,
 };
