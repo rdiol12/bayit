@@ -1286,7 +1286,17 @@ export default function MiniAppsManager({
 
   // A new version of the open app, from a file: asked first, saved at once,
   // and said when it is done. The app stays the same one (planAppUpdate).
-  const updateFromFile = async () => {
+  // Changes on its page that were not saved are asked about before that: a
+  // switch touched while scrolling must not be saved along with the update.
+  const updateFromFile = () => {
+    if (!dirty || !saved) return installFromFile(draft);
+    Alert.alert(t("יש שינויים שלא נשמרו"), t("מה לעשות איתם לפני העדכון?"), [
+      { text: t("ביטול"), style: "cancel" },
+      { text: t("בלי לשמור"), style: "destructive", onPress: () => installFromFile(saved) },
+      { text: t("שמירה"), onPress: () => save(installFromFile) },
+    ]);
+  };
+  const installFromFile = async (base) => {
     setMessage(null);
     const fail = (text) => Alert.alert(t("העדכון לא הותקן"), text);
     let picked;
@@ -1296,7 +1306,7 @@ export default function MiniAppsManager({
       return fail(String(e?.message || e));
     }
     if (!picked.length) return;
-    const plan = planAppUpdate(draft, picked.flatMap((f) => (f.zip ? f.files : [f])), { isKnownType: isKnownBlockType });
+    const plan = planAppUpdate(base, picked.flatMap((f) => (f.zip ? f.files : [f])), { isKnownType: isKnownBlockType });
     if (plan.problem) return fail(t(plan.problem));
     const changes = [
       plan.screens ? t("המסכים יתעדכנו") : null,
@@ -1306,7 +1316,7 @@ export default function MiniAppsManager({
       plan.packages ? t("החבילות יתעדכנו") : null,
     ].filter(Boolean);
     // Another app's file, by mistake or not: said before anything is replaced.
-    if (changes.length && plan.from && plan.from !== draft.name) changes.unshift(t("האפליקציה שבקובץ: {0}", plan.from));
+    if (changes.length && plan.from && plan.from !== base.name) changes.unshift(t("האפליקציה שבקובץ: {0}", plan.from));
     if (!changes.length) return Alert.alert(t("אין מה לעדכן"), t("הגרסה שבקובץ כבר מותקנת."));
     const install = () => {
       const app = { ...plan.app, name: plan.app.name.trim() || t("אפליקציה חדשה"), savedAt: Date.now() };
@@ -1318,7 +1328,7 @@ export default function MiniAppsManager({
         { text: t("פתיחה"), onPress: () => onOpenApp(app.id) },
       ]);
     };
-    Alert.alert(t("לעדכן את {0}?", draft.name), [...changes, "", t("מה שהאפליקציה שמרה וההתחברויות שלה נשארים.")].join("\n"), [
+    Alert.alert(t("לעדכן את {0}?", base.name), [...changes, "", t("מה שהאפליקציה שמרה וההתחברויות שלה נשארים.")].join("\n"), [
       { text: t("ביטול"), style: "cancel" },
       { text: t("עדכון"), onPress: install },
     ]);

@@ -466,8 +466,9 @@ const reactMain = (layout) => {
  * replace the ones with the same name and leave the rest; App.jsx is the
  * app's main code, unless it has a file of that name.
  *
- * The app stays the same one: its id, name, picture, look and permissions,
- * and with the id everything it saved and its sign-ins.
+ * The app stays the same one: its id, name, picture and permissions, and what
+ * the user set on its page (look, header, hidden tabs), whatever the file says.
+ * With the id stay everything it saved and its sign-ins.
  *
  * Returns { app, replaced, added, removed (names of code files), screens
  * (whether they change), packages (the same), from (the name in an app file) },
@@ -484,7 +485,7 @@ export function planAppUpdate(app, files, { isKnownType } = {}) {
   if (hasAppFile) {
     const [from] = read.apps;
     next = { ...app, modules: from.modules };
-    if (screensOf(from.layout) !== screensOf(app.layout)) next = { ...next, layout: from.layout, tabsShown: from.tabsShown };
+    if (screensOf(from.layout) !== screensOf(app.layout)) next = { ...next, layout: from.layout, tabsShown: { ...from.tabsShown, ...app.tabsShown } };
   } else {
     for (const f of code) {
       const name = cleanModuleName(baseName(f.name));

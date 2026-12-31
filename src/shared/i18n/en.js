@@ -1162,6 +1162,7 @@ export default {
   "קבצים חדשים: {0}": "New files: {0}",
   "קבצים שיוסרו: {0}": "Files to remove: {0}",
   "החבילות יתעדכנו": "The packages will be updated",
+  "מה לעשות איתם לפני העדכון?": "What to do with them before the update?",
   "אין מה לעדכן": "Nothing to update",
   "הגרסה שבקובץ כבר מותקנת.": "The version in the file is already installed.",
   "{0} עודכנה": "{0} was updated",

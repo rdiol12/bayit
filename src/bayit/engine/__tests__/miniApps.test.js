@@ -288,6 +288,21 @@ describe("updating an app from a file", () => {
     expect(mainOf(plan.app)).toBe("main 2");
     for (const k of ["id", "name", "color", "permissions", "behavior", "homeIconAdded"]) expect(plan.app[k]).toEqual(mine[k]);
   });
+  it("what the user set on the app's page stays, whatever the file says", () => {
+    const set = { ...mine, theme: { mode: "dark", accent: "#FF0000" }, behavior: { header: false, closeButton: true, tabBar: "hidden" }, tabsShown: { home: false } };
+    const file = buildMiniAppFile({ ...make(2, "Notes 2", "main 2", { List: "list 2" }), theme: { mode: "light" }, behavior: { header: true }, tabsShown: { home: true, more: false } });
+    const whole = planAppUpdate(set, [{ name: "app.json", text: JSON.stringify(file) }], { isKnownType }).app;
+    const loose = planAppUpdate(set, [{ name: "List.jsx", text: "list 2" }], { isKnownType }).app;
+    for (const app of [whole, loose]) for (const k of ["id", "theme", "behavior", "permissions"]) expect(app[k]).toEqual(set[k]);
+    expect([whole.tabsShown, loose.tabsShown]).toEqual([{ home: false, more: false }, { home: false }]);
+  });
+  it("code files changed in the app's folder keep its settings too", () => {
+    const { appFileOf, mergeFromFiles } = require("../miniApps.js");
+    const set = { ...mine, savedAt: 1000, behavior: { header: false }, tabsShown: { home: false } };
+    const modules = [{ name: "List", lang: "jsx", code: "list 9" }];
+    const [app] = mergeFromFiles([set], [{ id: set.id, file: appFileOf(set), modules, mtime: 1, modulesMtime: 5 }], isKnownType);
+    expect(app).toEqual({ ...set, modules });
+  });
   it("the same version changes nothing", () => {
     const plan = planAppUpdate(mine, [{ name: "app.json", text: JSON.stringify(buildMiniAppFile({ ...mine, id: "other" })) }], { isKnownType });
     expect(plan).toMatchObject({ replaced: [], added: [], removed: [], screens: false, packages: false });
