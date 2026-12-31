@@ -18,7 +18,7 @@ import {
   GestureHandlerRootView,
   PanGestureHandler,
 } from "react-native-gesture-handler";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import Header from "../apps/salary/components/Header.js";
 import ModalManager from "../apps/salary/components/ModalManager.js";
@@ -1161,8 +1161,9 @@ export default function App() {
         <BottomSheetModalProvider>
           {/* Not flattened away (Android), so the floating tab bar's zIndex
               stays inside this view and the bottom sheets draw above it. */}
-          {/* The top is the header's: its colour goes up behind the clock. */}
-          <SafeAreaView ref={salaryViewRef} edges={Platform.OS === "ios" ? ["bottom"] : []} style={styles.container} collapsable={false}>
+          {/* No strips: the header's colour goes up behind the clock, and the
+              screens leave the room of the tab bar at their own end. */}
+          <View ref={salaryViewRef} style={styles.container} collapsable={false}>
             <StatusBar style={homeOpen || openMini ? T.statusBar : "light"} />
 
             <Header
@@ -1597,7 +1598,7 @@ export default function App() {
                 }
               />
             ) : null}
-          </SafeAreaView>
+          </View>
         </BottomSheetModalProvider>
         </ScriptHostProvider>
         {appLockOn && locked && (
