@@ -15,6 +15,7 @@ import Text from "../../shared/i18n/Text";
 import Ionicons from "../../shared/i18n/Ionicons";
 import BottomTabs from "../../shared/components/BottomTabs.js";
 import FloatingButton from "../../shared/components/FloatingButton.js";
+import HomeButton from "../../shared/components/HomeButton.js";
 import { EngineContext, PageView } from "./Renderer.js";
 import { miniAppTabs } from "./miniApps.js";
 import { TabBarContext } from "./blocks/basic.js";
@@ -89,48 +90,29 @@ export function useMiniAppEngine({ engine, app, layout, store, onSaveStore, onSe
 }
 
 /**
- * The way out of a full screen app that has no header, the way a phone does
- * it: a small handle at the top, like the one on an iOS sheet. A tap closes
- * the app, and pulling it down drags the whole app away with the finger.
- * (It used to be an X in the corner, like a web page's.)
- *
- * On a phone with a camera at the top it sits in the strip of the clock,
- * under the camera, so it covers nothing of the app. It stays off the very
- * edge, where a pull opens the phone's own notifications.
+ * Over an app that has no header: a thin row with only the home button, at
+ * the place it has in the salary app. It is a row of its own, under the clock
+ * and in the app's colour, so it never covers what the app draws there.
  */
-const handleTop = (inset) => (inset >= 44 ? inset - 13 : inset);
-
-function CloseHandle({ top, color, onClose, onLongPress, gesture }) {
+export function HomeBar({ color, onPress, onLongPress }) {
   return (
-    <GestureDetector gesture={gesture}>
-      <View collapsable={false} style={{ position: "absolute", top, alignSelf: "center", zIndex: 5, paddingHorizontal: 50, paddingBottom: 10 }}>
-        <TouchableOpacity
-          onPress={onClose}
-          onLongPress={onLongPress}
-          delayLongPress={350}
-          hitSlop={{ top: 10, bottom: 14, left: 30, right: 30 }}
-          accessibilityRole="button"
-          accessibilityLabel={t("חזרה לבית")}
-          style={{ marginTop: 2, paddingVertical: 4, paddingHorizontal: 10 }}
-        >
-          <View style={{ width: 38, height: 5, borderRadius: 3, backgroundColor: color, opacity: 0.4 }} />
-        </TouchableOpacity>
-      </View>
-    </GestureDetector>
+    <View style={{ height: 40, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", paddingHorizontal: 16 }}>
+      <HomeButton color={color} onPress={onPress} onLongPress={onLongPress} style={{ paddingVertical: 8 }} />
+    </View>
   );
 }
 
 /**
  * Several apps can be open at once (src/bayit/OpenApps.js). Only the
  * `active` one is shown; the others stay mounted, hidden, just as they were
- * left. Leaving (the handle, the chevron, a swipe) only hides the app: it
+ * left. Leaving (the home button, a swipe) only hides the app: it
  * keeps running until it is closed in the open apps switcher.
  * A hidden app is only made see-through (HIDDEN), and keeps its size and its
  * place. It used to get display: "none", which takes the size of everything
  * in it away; an app that came back could then show its background alone.
  * onLeave runs as the app starts to leave (a picture for the switcher is
  * taken then, from viewRef); onSwitcher opens the switcher (long press on
- * the handle or the chevron).
+ * the home button).
  */
 export const SHOWN = { opacity: 1 };
 export const HIDDEN = { opacity: 0 };
@@ -160,11 +142,11 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
   // Again each time it comes back from the background.
   const shown = useRef(new Animated.Value(0)).current;
   const closing = useRef(false);
-  const drag = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const drag = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!active) return Keyboard.dismiss(); // a field in a hidden app keeps no keyboard
     closing.current = false;
-    drag.setValue({ x: 0, y: 0 });
+    drag.setValue(0);
     shown.setValue(0);
     Animated.timing(shown, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [active, shown, drag]);
@@ -190,9 +172,9 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
     return () => sub.remove();
   }, [active]);
 
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const live = useRef({});
-  live.current = { width, height, onClose, onLeave };
+  live.current = { width, onClose, onLeave };
   const native = Platform.OS !== "web";
   const leave = (to) => {
     if (closing.current) return;
@@ -200,7 +182,7 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
     live.current.onLeave?.();
     Animated.timing(drag, { toValue: to, duration: 190, easing: Easing.out(Easing.cubic), useNativeDriver: native }).start(() => live.current.onClose());
   };
-  const settle = () => Animated.spring(drag, { toValue: { x: 0, y: 0 }, bounciness: 0, speed: 20, useNativeDriver: native }).start();
+  const settle = () => Animated.spring(drag, { toValue: 0, bounciness: 0, speed: 20, useNativeDriver: native }).start();
   // Native gestures (react-native-gesture-handler), so they work on the phone
   // and don't fight scrolling. From the screen's leading edge: one screen
   // back inside the app when there is one, otherwise the whole app follows
@@ -221,7 +203,7 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
       const dx = Math.max(0, sign * e.translationX);
       swipe.current.moved = true;
       if (swipe.current.target) swipe.current.target.move(dx / w);
-      else drag.setValue({ x: sign * dx, y: 0 });
+      else drag.setValue(sign * dx);
     },
     onDeactivate: (e) => {
       const { target, moved } = swipe.current;
@@ -230,27 +212,12 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
       const w = live.current.width;
       const done = !e.canceled && swipedBack(sign * e.translationX, (sign * e.velocityX) / 1000, w);
       if (target) target.end(done);
-      else if (done) leave({ x: sign * w, y: 0 });
+      else if (done) leave(sign * w);
       else settle();
     },
   });
-  // Pulling the handle down drags the app away, like a sheet.
-  const pulled = useRef(false);
-  const handlePan = usePanGesture({
-    disableReanimated: true,
-    activeOffsetY: 6,
-    failOffsetX: [-20, 20],
-    onUpdate: (e) => {
-      pulled.current = true;
-      drag.setValue({ x: 0, y: Math.max(0, e.translationY) });
-    },
-    onDeactivate: (e) => {
-      if (!pulled.current) return;
-      pulled.current = false;
-      if (!e.canceled && (e.translationY > 120 || (e.translationY > 30 && e.velocityY > 600))) leave({ x: 0, y: live.current.height });
-      else settle();
-    },
-  });
+  // At the right in both languages, like the salary app's (flip() turns the row around).
+  const home = <HomeButton color={T.text} onPress={close} onLongPress={onSwitcher} style={{ paddingHorizontal: 6, paddingVertical: 4 }} />;
 
   return (
     <View
@@ -266,12 +233,13 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
         style={[
           StyleSheet.absoluteFill,
           { backgroundColor: top, paddingTop: insets.top },
-          { opacity: shown, transform: [{ translateX: drag.x }, { translateY: drag.y }, { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] },
+          { opacity: shown, transform: [{ translateX: drag }, { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] },
         ]}
       >
         {active ? <StatusBar style={onDark ? "light" : "dark"} /> : null}
         {showHeader ? (
           <View style={flip({ flexDirection: "row-reverse", alignItems: "center", paddingHorizontal: 14, paddingVertical: 10, gap: 10 })}>
+            {isRTL() ? home : null}
             <View
               style={{
                 width: 34,
@@ -294,12 +262,10 @@ export default function MiniAppScreen({ app, layout, miniEngine, pageId, setPage
                 <Ionicons name="color-wand-outline" size={22} color={T.accent} />
               </TouchableOpacity>
             ) : null}
-            <TouchableOpacity onPress={close} onLongPress={onSwitcher} delayLongPress={350} hitSlop={10} accessibilityLabel={t("חזרה לבית")}>
-              <Ionicons name="chevron-down" size={26} color={T.textSecondary} />
-            </TouchableOpacity>
+            {isRTL() ? null : home}
           </View>
         ) : behavior.closeButton === false ? null : (
-          <CloseHandle top={handleTop(insets.top)} color={onDark ? "#fff" : "#000"} onClose={close} onLongPress={onSwitcher} gesture={handlePan} />
+          <HomeBar color={onDark ? "#fff" : "#000"} onPress={close} onLongPress={onSwitcher} />
         )}
         <GestureDetector gesture={edgePan}>
           <View style={{ flex: 1 }} collapsable={false}>

@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Modal, View, ScrollView, TouchableOpacity, Alert, StyleSheet, Image, ActivityIndicator, Switch, TextInput } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import * as DocumentPicker from "expo-document-picker";
@@ -15,6 +16,7 @@ import * as Sharing from "expo-sharing";
 import * as ImagePicker from "expo-image-picker";
 import Text from "../shared/i18n/Text";
 import Ionicons from "../shared/i18n/Ionicons";
+import { HomeBar } from "./engine/MiniAppScreen.js";
 import { darkTheme as T, themedStyles } from "../shared/theme.js";
 import { t, appName } from "../shared/i18n";
 import IpaFiles from "./engine/IpaFiles.js";
@@ -73,9 +75,10 @@ export function WebRunner({ app, onClose }) {
     if (answer && cmd?.[0]) ref.current?.injectJavaScript(cordovaReplyJs(cmd[0], answer[0], answer[1]));
   };
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: "#000", paddingBottom: insets.bottom }}>
-        <View style={styles.grabber} />
+    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <StatusBar style="light" />
+      <View style={{ flex: 1, backgroundColor: "#000", paddingTop: insets.top }}>
+        <HomeBar color="#fff" onPress={onClose} />
         <WebView
           ref={ref}
           source={{ uri: `${folder}/${app.webEntry}` }}
@@ -579,6 +582,5 @@ const styles = themedStyles(() =>
     btnRow: { flexDirection: "row-reverse", gap: 8, flexWrap: "wrap" },
     smallBtn: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, backgroundColor: T.bg },
     smallBtnText: { color: T.accent, fontSize: 14, fontWeight: "600" },
-    grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: "#666", marginVertical: 6 },
   }),
 );

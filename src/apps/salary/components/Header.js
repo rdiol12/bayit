@@ -3,6 +3,7 @@ import { View, StyleSheet, TouchableOpacity } from "react-native";
 import Text from "../../../shared/i18n/Text";
 import * as Haptics from "expo-haptics";
 import Ionicons from "../../../shared/i18n/Ionicons";
+import HomeButton from "../../../shared/components/HomeButton.js";
 import { LinearGradient } from "expo-linear-gradient";
 import { BlurView } from "expo-blur";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -56,21 +57,8 @@ export default function Header({ viewMode, title, setViewMode, onOpenMenu, onHom
           </TouchableOpacity>
           <Text style={styles.title}>{getTitle()}</Text>
           {onHome ? (
-            <TouchableOpacity
-              onPress={() => {
-                triggerHaptic();
-                onHome();
-              }}
-              // בית's open apps switcher.
-              onLongPress={onHomeLongPress}
-              delayLongPress={350}
-              style={styles.settingsBtn}
-              activeOpacity={0.6}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel={t("חזרה לבית")}
-            >
-              <Ionicons name="home-outline" size={24} color="#fff" />
-            </TouchableOpacity>
+            // A long press: בית's open apps switcher.
+            <HomeButton onPress={onHome} onLongPress={onHomeLongPress} />
           ) : (
             <View style={styles.rightSpacer} />
           )}

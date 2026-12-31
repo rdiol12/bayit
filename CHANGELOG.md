@@ -7,6 +7,10 @@ so a change reaches the phone in the first build made after it merged.
 ## December 31, 2026
 
 ### Apps inside בית
+- Apps fill the whole screen. A strip in בית's own colour used to show above every app, behind the clock. An app's own colour now goes up to the edge (its background, its header or the top of its gradient), and the clock and the battery turn white or black to be read on it. The salary app's blue header goes up too, and its lists run down to the bottom edge, behind the tab bar. The clock is white in the open apps switcher. Needs the new build
+- Every app has the salary app's home button, at the top right: a tap goes to בית's home screen and a long press opens the switcher. It sits in a thin row of its own, so it covers nothing of the app. It replaces the small handle and pulling the app down, and the chevron in apps with a title bar. Swiping from the edge still works. Web apps from .ipa files have the button too. Needs the new build
+- Fixed: an app you built could come back from the background with only its background showing, for example after going home and opening another app. Hidden apps now keep their size and place. Needs the new build
+- Fixed: when the phone closed the hidden page an app's code runs in (to free memory), the app could stay stuck, or start again without what it saved last. Needs the new build
 - Three more packages work in React apps, written as in their own docs: web pages (`WebView` from `react-native-webview`), video in the phone's own player (`useVideoPlayer` and `VideoView` from `expo-video`) and encrypted storage (`expo-secure-store`, or `api.secrets` in any app). Pages and videos load only over https and only with the app's internet permission, asked once; taking it back closes them. Cookies and sign-ins of a page are not kept or shared between apps. Each app reads only its own secrets; they stay out of backups and shared apps and go when the app is deleted. Needs the new build
 
 ## December 28, 2026
