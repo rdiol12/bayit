@@ -130,6 +130,9 @@ import BayitSettings from "./BayitSettings.js";
 import IpaApps from "./IpaApps.js";
 import OwnCode from "./own/OwnCode.js";
 import { canChangeOwnCode, ownNews } from "./own/store.js";
+import StoreScreen from "./store/StoreScreen.js";
+import { storeSettings } from "./store/link.js";
+import { connectRooms, keepInvite } from "./store/rooms.js";
 import { isBayitCode } from "./own/core.js";
 import { lastLaunchError, loadIpaApps, installedCode, appStatus, launchApp, absUri } from "./engine/ipaApps.js";
 import * as IpaFS from "expo-file-system/legacy";
@@ -1045,6 +1048,23 @@ export default function App() {
   // are { [appId]: true }; a user-built app also keeps app.homeIconAdded.
   const [homeSheet, setHomeSheet] = useState(null); // { id, auto } while open
   const [bayitSettings, setBayitSettings] = useState(false);
+  // The store of apps: only when it is turned on in the settings (store/link.js).
+  const [storeOpen, setStoreOpen] = useState(null); // { appId? } while it is open
+  const changeStore = (patch) => updateFullConfig((c) => ({ ...c, store: { ...(c.store || {}), ...patch } }));
+  const { on: storeOn, address: storeAddress } = storeSettings(fullConfig);
+  useEffect(() => connectRooms({ on: storeOn, address: storeAddress, openStore: () => setStoreOpen({ tab: "mine" }) }), [storeOn, storeAddress]);
+  const openStoreApp = (appId, room) => {
+    if (storeSettings(fullConfigRef.current).on) {
+      // An invitation to a game: straight into the app when it is here.
+      keepInvite(appId, room);
+      const here = room && getMiniApps(fullConfigRef.current).find((a) => a.store?.id === appId);
+      return here ? openMiniAppById(here.id) : setStoreOpen({ appId });
+    }
+    return Alert.alert(tr("הקישור מוביל לחנות האפליקציות"), tr("החנות כבויה. להדליק אותה? היא צריכה אינטרנט, ואפשר לכבות אותה בהגדרות {0}.", appName()), [
+      { text: tr("ביטול"), style: "cancel" },
+      { text: tr("הדלקה"), onPress: () => { changeStore({ on: true }); keepInvite(appId, room); setStoreOpen({ appId }); } },
+    ]);
+  };
   const homeAskedNow = useRef({});
   const isOnHomeScreen = (id, c = fullConfigRef.current) =>
     !!c.homeScreenAdded?.[id] || (id !== SALARY_APP_ID && !!findMiniApp(c, id)?.homeIconAdded);
@@ -1113,6 +1133,7 @@ export default function App() {
     },
     onFile: openOutsideFile,
     onShare: shareToApp,
+    onStore: openStoreApp,
   });
 
   // Search, Siri / Shortcuts, the long-press menu of בית's icon, widget list
@@ -1452,6 +1473,7 @@ export default function App() {
                   askAddToHomeOnce(id);
                 }}
                 onManageApps={() => setMiniManager({})}
+                onOpenStore={storeSettings(fullConfig).on ? () => setStoreOpen({}) : null}
                 openCount={openIds.length}
                 onOpenSwitcher={() => setSwitcherOpen(true)}
                 // בית's own settings; the salary app's settings are inside it.
@@ -1550,6 +1572,10 @@ export default function App() {
                 setBayitSettings(false);
                 setTimeout(() => setIpaScreen({}), 450);
               }}
+              onOpenStore={() => {
+                setBayitSettings(false);
+                setTimeout(() => setStoreOpen({}), 450);
+              }}
               onOwnCode={
                 canChangeOwnCode()
                   ? () => {
@@ -1564,6 +1590,19 @@ export default function App() {
               importUri={ownCode?.importUri}
               onImported={() => setOwnCode((s) => (s ? { ...s, importUri: null } : s))}
               onClose={() => setOwnCode(null)}
+            />
+            <StoreScreen
+              visible={!!storeOpen && storeSettings(fullConfig).on}
+              fullConfig={fullConfig}
+              apps={miniApps}
+              linkAppId={storeOpen?.appId}
+              startTab={storeOpen?.tab}
+              onLinkOpened={() => setStoreOpen((s) => (s ? {} : s))}
+              onChangeStore={changeStore}
+              onAddApp={(app) => updateFullConfig((c) => saveMiniApp(c, app))}
+              onSaveApp={(app) => updateFullConfig((c) => saveMiniApp(c, app))}
+              onOpenApp={(id) => openMiniAppById(id)}
+              onClose={() => setStoreOpen(null)}
             />
             <IpaApps
               visible={!!ipaScreen}

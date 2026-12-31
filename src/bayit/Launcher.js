@@ -88,6 +88,7 @@ export default function Launcher({
   onIpaMore,
   openCount = 0,
   onOpenSwitcher,
+  onOpenStore, // only while the store is turned on
 }) {
   const insets = useSafeAreaInsets();
 
@@ -229,6 +230,14 @@ export default function Launcher({
             )}
           </Tile>
         ))}
+
+        {onOpenStore ? (
+          <Tile label={t("חנות")} onPress={onOpenStore} testID="bayit-tile-store">
+            <View style={[styles.icon, { backgroundColor: T.accent }]}>
+              <Ionicons name="storefront" size={32} color="#fff" />
+            </View>
+          </Tile>
+        ) : null}
 
         <Tile label={t("האפליקציות שלי")} sub={t("חדשה או עריכה")} onPress={onManageApps}>
           <View style={[styles.icon, styles.addIcon]}>

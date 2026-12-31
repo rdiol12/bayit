@@ -728,6 +728,102 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           remove: function (name) { return request("secrets", { op: "remove", name: String(name) }); },
           available: function () { return request("secrets", { op: "available" }); },
         },
+        // Playing with other phones, over the store of apps (store/rooms.js):
+        //   const room = await api.rooms.create({ game: "tictactoe", players: 2 })
+        //   room.code is what the other player types; room.on(fn), room.send(data), room.leave()
+        rooms: (function () {
+          var ask = function (op, args) {
+            return request("room", Object.assign({ op: op }, args)).then(function (r) {
+              if (!r.error) return r.value;
+              var e = new Error(r.error.message);
+              e.code = r.error.code;
+              throw e;
+            });
+          };
+          var later = function (ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); };
+          var ENDED = { no_room: "ended", ended: "ended", rooms_off: "ended", store_off: "ended", sign_in: "ended", left: "left", elsewhere: "elsewhere" };
+          var open = function (start) {
+            var listeners = [], early = [], queue = Promise.resolve(), sent = 0, inQueue = 0, over = false, online = true, after = 0, look = "";
+            var mark = Math.random().toString(36).slice(2, 10);
+            // What came before the app listened waits for it.
+            var tell = function (e) {
+              if (!listeners.length || early.length) { if (early.length < 1000) early.push(e); return; }
+              listeners.slice().forEach(function (fn) { fn(e); });
+            };
+            var close = function (reason) {
+              if (over) return;
+              over = true;
+              tell({ type: "closed", reason: reason });
+            };
+            var line = function (up) {
+              if (online === up || over) return;
+              online = up;
+              tell({ type: up ? "online" : "offline" });
+            };
+            var room = {
+              code: start.code, link: start.link, me: start.me, size: start.size, players: start.players,
+              on: function (fn) {
+                listeners.push(fn);
+                if (early.length) setTimeout(function () { early.splice(0).forEach(tell); }, 0);
+                return function () { listeners = listeners.filter(function (x) { return x !== fn; }); };
+              },
+              // One after the other, and again after a dropped connection: the order stays.
+              send: function (data) {
+                var id = mark + (++sent), body = { code: start.code, id: id, data: data === undefined ? null : plain(data) };
+                var attempt = function (slow) {
+                  if (over) return Promise.reject(Object.assign(new Error("closed"), { code: "no_room" }));
+                  return ask("send", body).then(function () { line(true); }, function (e) {
+                    if (e.code === "offline") { line(false); return later(1500).then(function () { return attempt(slow); }); }
+                    if (e.code === "too_fast" && slow < 20) return later(500).then(function () { return attempt(slow + 1); });
+                    if (ENDED[e.code]) close(ENDED[e.code]);
+                    throw e;
+                  });
+                };
+                if (inQueue >= 100) return Promise.reject(Object.assign(new Error("too fast"), { code: "too_fast" }));
+                inQueue++;
+                var mine = queue.then(function () { return attempt(0); });
+                var free = function () { inQueue--; };
+                queue = mine.then(free, free);
+                // An app that doesn't wait for the answer gets no error of its own for it.
+                mine.catch(function () {});
+                return mine;
+              },
+              leave: function () {
+                if (over) return Promise.resolve();
+                close("left");
+                return ask("leave", { code: start.code }).then(function () {}, function () {});
+              },
+            };
+            (function listen() {
+              if (over) return;
+              ask("next", { code: start.code, after: after, look: look }).then(function (r) {
+                if (over) return;
+                line(true);
+                if (r.missed) tell({ type: "missed" });
+                after = r.n;
+                if (r.look !== look) {
+                  look = r.look;
+                  room.players = r.players;
+                  tell({ type: "players", players: r.players });
+                }
+                r.messages.forEach(function (m) { tell({ type: "message", from: m.from, data: m.data, n: m.n }); });
+                listen();
+              }, function (e) {
+                if (over) return;
+                if (ENDED[e.code]) return close(ENDED[e.code]);
+                line(false);
+                later(1500).then(listen);
+              });
+            })();
+            return room;
+          };
+          return {
+            create: function (o) { o = o || {}; return ask("create", { game: o.game, players: o.players || 2 }).then(open); },
+            join: function (code, o) { return ask("join", { code: String(code), game: (o || {}).game }).then(open); },
+            // The code of a room, when the app was opened from room.link. Once.
+            invited: function () { return ask("invited", {}); },
+          };
+        })(),
         // Other apps: the list, opening one with values, and messages between apps.
         apps: {
           list: function () { return request("apps", { op: "list" }); },

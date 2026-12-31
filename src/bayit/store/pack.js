@@ -1,0 +1,118 @@
+/**
+ * Between an app in Bayit and an app in the store. Pure.
+ *
+ * What goes up is the file Bayit makes for sharing an app: its screens and
+ * code, never what it saved, its sign-ins or what it was allowed. On top of
+ * that, addresses of pictures on this phone are taken out, and code that
+ * looks like it holds a password or a key is pointed at before it is sent.
+ */
+import { buildMiniAppFile, parseMiniAppFile, planAppUpdate } from "../engine/miniApps.js";
+import { listAppFiles } from "../engine/appFiles.js";
+import { hashOf } from "../own/core.js";
+
+const LOCAL = /^(file|content|ph|assets-library|blob):/i;
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** A copy without addresses that only this phone knows; `found` counts them. */
+function withoutLocal(v, found) {
+  if (typeof v === "string") {
+    if (!LOCAL.test(v)) return v;
+    found.n += 1;
+    return "";
+  }
+  if (Array.isArray(v)) return v.map((x) => withoutLocal(x, found));
+  if (isObject(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutLocal(x, found)]));
+  return v;
+}
+
+const codeOf = (app) => listAppFiles(app).filter((f) => f.kind !== "manifest");
+const allCode = (app) => codeOf(app).map((f) => f.code).join("\n");
+
+/** { file, pictures }: what is sent, and how many pictures of this phone were left out. */
+export function packApp(app) {
+  const found = { n: 0 };
+  const file = buildMiniAppFile(app);
+  const src = { ...file.miniApp };
+  const code = allCode(app);
+  // An app that sets its widget or actions from its code may have put saved
+  // values in them. It sets them again by itself on the other phone.
+  if (/\bwidget\s*\.\s*set\b/.test(code)) delete src.widget;
+  if (/\bactions\s*\.\s*set\b/.test(code)) delete src.actions;
+  src.modules = (src.modules || []).map((m) => ({ name: m.name, lang: m.lang || "js", code: m.code || "" }));
+  const { modules, ...rest } = src;
+  const miniApp = { ...withoutLocal(rest, found), modules };
+  for (const key of ["packages", "nativePackages"]) if (Object.keys(app[key] || {}).length) miniApp[key] = app[key];
+  if ((app.patches || []).length) miniApp.patches = app.patches;
+  return { file: { app: file.app, kind: file.kind, version: file.version, miniApp }, pictures: found.n };
+}
+
+const SECRETS = [
+  /\b(ghp|gho|ghs|github_pat|glpat|xox[abpr]|sk|pk|rk)[-_][A-Za-z0-9_-]{16,}/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bAIza[0-9A-Za-z_-]{30,}/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{16,}/,
+  /https?:\/\/[^\s/"'`:@]+:[^\s/"'`@]+@/,
+  /(password|passwd|secret|api[-_]?key|access[-_]?token|auth[-_]?token|סיסמה)["'`]?\s*[:=]\s*["'`][^"'`\s$]{6,}["'`]/i,
+];
+/** Lines that look like they hold a password or a key: [{ file, line }]. */
+export function secretsIn(app) {
+  const out = [];
+  for (const f of codeOf(app)) {
+    f.code.split("\n").forEach((text, i) => {
+      if (out.length < 20 && SECRETS.some((re) => re.test(text))) out.push({ file: f.name, line: i + 1 });
+    });
+  }
+  return out;
+}
+
+/** What code can reach, by the words in it. The order is the order shown. */
+const REACH = [
+  ["native", /\b(objc|java|kotlin)\s*\.|\bswift\s*\.\s*(fn|auto|find)\b|\bapi\s*\.\s*(plugin|native)\b|<NativeView\b/],
+  ["internet", /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bWebView\b|\buseVideoPlayer\b|\bnotifications\s*\.\s*watch\b|\bopenUrl\b/],
+  ["salaryWrite", /\b(saveShift|deleteShift|setSettings?|startShift|endShift|setJob)\b/],
+  ["salaryRead", /\buseData\b|\bapi\s*\.\s*(salary|data)\b|\bsalary\s*\.\s*(month|jobs)\b|\bdata\s*\.\s*(net|gross|hours|shifts|month|goal|live)\b/],
+  ["location", /\bdevice\s*\.\s*location\b|\bMapView\b/],
+  ["camera", /\btakePhoto\b|\bscanCode\b|\bpickImage\b/],
+  ["contacts", /\bpickContact\b/],
+  ["calendar", /\baddToCalendar\b/],
+  ["clipboard", /\bclipboard\s*\.\s*get\b/],
+  ["files", /\bfiles\s*\.\s*pick\b/],
+  ["notifications", /\bnotifications\s*\.\s*(send|schedule)\b|\breminders\s*\.\s*add\b|\bnotify\s*\(/],
+  ["apps", /\bapps\s*\.\s*(send|open|list)\b/],
+];
+export function reachOf(app) {
+  const code = allCode(app);
+  return REACH.filter(([, re]) => re.test(code)).map(([key]) => key);
+}
+
+/** A short print of an app's screens and code: tells whether the user changed it. */
+export const printOf = (app) => hashOf(JSON.stringify([app.layout, (app.modules || []).map((m) => [m.name, m.lang, m.code])]));
+
+/**
+ * The app in a file from the store, checked like any shared file:
+ * { app, missing }, where missing counts parts that this Bayit doesn't have
+ * and left out. Throws an Error for a file that isn't an app.
+ */
+export function appFromStore(text, isKnownType, now = Date.now()) {
+  const { app, problems } = parseMiniAppFile(text, isKnownType, now);
+  return { app, missing: problems.length };
+}
+
+/** Ready to be saved in Bayit: a new app that knows where it came from. */
+export const addedApp = (app, { id, version, by }) => ({ ...app, store: { id, version, by, print: printOf(app) } });
+
+/**
+ * An app from the store in its next version: { app, changed (the user changed
+ * its code here) } or { problem }. What it saved, its sign-ins and its look
+ * stay. "Direct access to the phone" is asked again: it was given to the code
+ * that was there before.
+ */
+export function updatedApp(app, text, version, isKnownType) {
+  const plan = planAppUpdate(app, [{ name: "app.json", text }], { isKnownType });
+  if (plan.problem) return { problem: plan.problem };
+  const { native, ...permissions } = plan.app.permissions || {};
+  const next = { ...plan.app, permissions };
+  return { app: { ...next, store: { ...app.store, version, print: printOf(next) } }, changed: !!app.store?.print && app.store.print !== printOf(app) };
+}

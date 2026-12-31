@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Linking, Platform } from "react-native";
 import { miniAppIdFromUrl } from "../engine/miniApps.js";
+import { storeAppFromLink, storeRoomFromLink } from "../store/link.js";
 import { widgetActionFromUrl } from "../engine/appWidgets.js";
 import { appIdOfResponse } from "../engine/appNotifications.js";
 import { appIdOfQuickAction, shareIdFromUrl } from "../engine/appSystem.js";
@@ -33,8 +34,9 @@ const takeLink = () => {
  * The same goes for an app on the long-press menu of בית's icon, and for
  * Siri / Shortcuts ("פתח את מים בבית", or one of the app's actions).
  * Things shared to בית from another app's share menu go to onShare(shares).
+ * An app in the store (salarypro://store?app=<id>) goes to onStore(id, room).
  */
-export default function useMiniAppLinks({ ready, onOpen, onFile, onShare }) {
+export default function useMiniAppLinks({ ready, onOpen, onFile, onShare, onStore }) {
   const [pending, setPending] = useState(null);
   const handled = useRef(null);
 
@@ -46,6 +48,11 @@ export default function useMiniAppLinks({ ready, onOpen, onFile, onShare }) {
       }
       if (shareIdFromUrl(url)) {
         shared();
+        return;
+      }
+      const store = storeAppFromLink(url);
+      if (store) {
+        setPending({ store, room: storeRoomFromLink(url), at: Date.now() });
         return;
       }
       const id = miniAppIdFromUrl(url);
@@ -113,6 +120,7 @@ export default function useMiniAppLinks({ ready, onOpen, onFile, onShare }) {
     handled.current = pending;
     if (pending.shares) onShare?.(pending.shares);
     else if (pending.file) onFile?.(pending.file);
+    else if (pending.store) onStore?.(pending.store, pending.room);
     else onOpen(pending.id, pending.action ? { action: pending.action } : undefined);
   }, [ready, pending]);
 }

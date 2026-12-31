@@ -8,7 +8,7 @@
 
 # Bayit (בית) · the app that runs your apps
 
-**One app that runs apps: salary and shift tracking, plus apps you build on the phone itself in React, Python, Lua and even Swift. No server, no internet.**
+**One app that runs apps: salary and shift tracking, plus apps you build on the phone itself in React, Python, Lua and even Swift. It needs no server and no internet; a store of apps is there for whoever turns it on.**
 
 <sub>iOS and Android, built with React Native + Expo. The app's name on the phone is בית in Hebrew and Bayit in English.</sub>
 
@@ -34,6 +34,7 @@
 
 - [Home screen](#home-screen)
 - [Apps in Bayit: build an app inside the app](#apps-in-bayit-build-an-app-inside-the-app)
+- [The store of apps](#the-store-of-apps)
 - [Change Bayit from inside Bayit](#change-bayit-from-inside-bayit)
 - [The salary app](#the-salary-app)
 - [Install and run](#install-and-run)
@@ -55,7 +56,7 @@ Bayit opens on a screen where every app is a tile: **Salary** first, then the ap
 - Long-press a tile to add the app to the phone's home screen, or to make Bayit open straight into that app (a small bolt marks it).
 - The first time you open an app, Bayit offers once to add it to the phone's home screen. Its icon there opens the app directly, without Bayit's home screen first.
 - The gear on the home screen opens Bayit's own settings.
-- Everything stays on the phone and works offline. Only an app you allowed can use the internet.
+- Everything stays on the phone and works offline. Only an app you allowed can use the internet, and the store of apps, if you turn it on.
 
 ## Apps in Bayit: build an app inside the app
 
@@ -140,6 +141,7 @@ Not everything has to be about pay. There are everyday apps too: **Notes** (sear
 | Database | Real SQLite for each app: `db.run("INSERT ...", [values])`, `db.all("SELECT ...")`, `db.transaction(...)`, and `useQuery("SELECT ...")`, which redraws when the data changes. Saved as the app's `data.sqlite` and included in backups. Runs inside the app, offline. |
 | Web pages | `import { WebView } from "react-native-webview"`: `<WebView source={{ uri }} />` or `source={{ html }}`, with `injectedJavaScript`, `onMessage`, `onLoad`, `onError` and a ref (`injectJavaScript`, `postMessage`, `reload`, `goBack`). Only https, and only with the app's internet permission, also for the app's own html (a page can reach the internet). Each web view starts empty: cookies and sign-ins of a page are not kept after it closes and are not shared between apps, and `localStorage` may be missing. No camera, microphone or files. `onShouldStartLoadWithRequest` is not supported. |
 | Video | `import { useVideoPlayer, VideoView } from "expo-video"`, as in Expo's docs: `const player = useVideoPlayer("https://…", (p) => p.play())` and `<VideoView player={player} style={{ aspectRatio: 16 / 9 }} />`. The phone's own player and controls, full screen included, with `play`, `pause`, `seekBy`, `replace`, `currentTime`, `playbackRate`, `volume`, `muted`, `loop`, and events through `useEvent` / `useEventListener` from `expo`. The source can carry `headers`. Only https, and only with the app's internet permission. It pauses when another app comes to the screen. Floating window: `allowsPictureInPicture` and `startsPictureInPictureAutomatically` keep it playing over the other apps when the user leaves (on iPhone also when they go to another app inside Bayit), with `onPictureInPictureStart` / `Stop` and `ref.startPictureInPicture()`. Full screen by turning the phone: `fullscreenOptions={{ enable: true, autoEnterOnRotate: true }}` fills the screen when the phone is turned sideways while the video plays, and returns when it is turned back. `onSwipeDown` hears a swipe down on the video, for example to make it small. |
+| Playing from two phones | `const room = await api.rooms.create({ game: "tictactoe", players: 2 })`, and on the other phone `await api.rooms.join(code, { game: "tictactoe" })`. `room.code` is what the other player types (`room.link` for an app from the store), `room.send(data)` passes any JSON up to 4 KB, and `room.on((e) => …)` hears `message` (`from`, `data`, in the same order for everyone, yours too), `players`, `offline`, `online` and `closed`. `room.me` is your seat and `room.players` is `[{ seat, name, here }]`. After a dropped connection it goes on by itself; joining again with the same code gives the same seat and all the messages from the first. It goes over [the store of apps](#the-store-of-apps), so the store must be on and the player signed in. The app gets no sign-in and no address, and names only of players who agreed. At most 20 messages in 2 seconds; a room ends after 10 minutes with nobody in it. |
 | Encrypted storage | For what doesn't belong in the store, like a sign-in from a server: `import * as SecureStore from "expo-secure-store"` with `getItemAsync`, `setItemAsync` and `deleteItemAsync`, or `api.secrets.get/set/remove` in any app. Kept in the phone's Keychain / Keystore, up to 2048 bytes each and 50 per app. An app reads only its own, they are not in backups or in an app you share, and deleting the app deletes them. An app you allowed "direct phone access" calls the phone itself, so this separation can't hold it back: allow that only to apps you trust. |
 | npm packages | On the app's page → "Packages": type a name (`date-fns`, `zod`, `chess.js`) and tap "Install". Bayit downloads only then, keeps only the files in use, compiles them itself (import/export and JSX), and after that `import` works offline. A `package.json` in a .zip says what to install, and `.patch` files (like patch-package) fix packages before use. JavaScript only: a package with Swift or Kotlin needs a new build of Bayit. |
 | Packages with Swift/Kotlin | Added at build time: the app puts them on a list ("Copy the list for the build"), you paste it into the `native_packages` box when you start a build (or add them to `native-packages.json`), and the build installs and compiles them (`scripts/native-packages.js`). After that `import MapView from "react-native-maps"` works: Bayit draws the components, and functions are called through it and return plain values. |
@@ -195,6 +197,21 @@ Every app in Bayit, salary included, can have its own icon on the phone's home s
 <sub>Pictures are mockups with a sample app ("פתקים") and sample text.</sub>
 
 Each icon opens `salarypro://app?id=<id>`, which tells Bayit which app to open.
+
+## The store of apps
+
+People upload apps they built in Bayit, and others find them, read their code and add them. It is **off until you turn it on** in Bayit's settings (**Show the store**), and while it is off Bayit never contacts it.
+
+- **Look around without an account:** search by name as you type, sort by new, most added or most liked, and open an app's page: who uploaded it, what it is and how to use it, how many added it and how many liked it.
+- **With an account** (a user name, which is public, and a password; no mail) you can read the whole code, add an app, like it, report it and upload your own. Bayit adds the app by itself. The sign-in is kept in the phone's encrypted storage, the password is not kept. A recovery code, shown once, opens the account if the password is lost.
+- **Before adding,** the page lists what the code reaches for (the internet, notifications, the salary numbers and more). An added app starts with no permissions and asks as usual.
+- **Updates** are offered in the store. They keep what the app saved, its look on your phone and its place. An update takes back "direct phone access", so it asks again for the new code.
+- **Uploading** sends the code and the design, never what the app saved, its permissions or its sign-ins. Bayit stops if it finds something that looks like a key or a password in the code.
+- Likes and adds are shown as totals. Nobody can see who.
+- Favorites stay on the phone.
+- **Games on two phones:** an app can open a room for 2 to 8 players, who join with a six-letter code. See `api.rooms` under [More for React apps](#more-for-react-apps).
+
+The store is a small server that anyone can run: [`store-server`](store-server/README.md). Its address is typed in Bayit, or set for everyone in `src/bayit/store/link.js`.
 
 ## Change Bayit from inside Bayit
 

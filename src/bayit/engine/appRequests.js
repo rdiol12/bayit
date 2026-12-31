@@ -155,6 +155,9 @@ export async function handleAppRequest(kind, args = {}, ctx = {}) {
       const { callNative } = require("./native/nativeBridge.js");
       return callNative(String(args.pkg || ""), String(args.path || ""), Array.isArray(args.args) ? args.args : []);
     }
+    case "room":
+      // Games on two phones, over the store of apps (store/rooms.js).
+      return require("../store/rooms.js").roomRequest(args, ctx);
     default: {
       // Reminders, sounds, scanning, files, other apps, salary values (appExtras.js).
       const { EXTRA_KINDS } = require("./appExtras.js");

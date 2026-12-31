@@ -6,7 +6,7 @@
  * here leads to them.
  */
 import React, { useState } from "react";
-import { Modal, View, ScrollView, TouchableOpacity, StyleSheet, Image, Alert, Platform } from "react-native";
+import { Modal, View, ScrollView, TouchableOpacity, StyleSheet, Image, Alert, Platform, Switch } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Text from "../shared/i18n/Text";
 import Ionicons from "../shared/i18n/Ionicons";
@@ -14,6 +14,7 @@ import { darkTheme as T, themedStyles } from "../shared/theme.js";
 import { t, isRTL, appName } from "../shared/i18n";
 import { SALARY_ICON_URI } from "../apps/salary/salaryIcon.js";
 import { SALARY_APP_ID } from "./Launcher.js";
+import { storeSettings } from "./store/link.js";
 import { nativeSelfTest, probeWidgets, widgetDiagnostics } from "../shared/widgetBridge.js";
 
 /**
@@ -99,12 +100,14 @@ export default function BayitSettings({
   onManageApps,
   onOpenIpa,
   onOwnCode, // only on builds that can change their own code
+  onOpenStore,
 }) {
   const insets = useSafeAreaInsets();
   const [testing, setTesting] = useState(false);
   const themeMode = fullConfig.themeMode || "system";
   const language = fullConfig.language === "en" ? "en" : "he";
   const startApp = fullConfig.startApp || null;
+  const storeOn = storeSettings(fullConfig).on;
   const all = [{ id: SALARY_APP_ID, name: t("שכר") }, ...apps.map((a) => ({ ...a, name: a.name || t("אפליקציה") }))];
 
   return (
@@ -183,6 +186,25 @@ export default function BayitSettings({
                   <Text style={styles.rowLabel}>{t("אפליקציות iPhone")}</Text>
                   <Text style={styles.sub}>{t("הרצה ועריכה של קובצי .ipa")}</Text>
                 </View>
+                <Ionicons name="chevron-back" size={16} color={T.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          {/* The store is the one part of בית that needs the internet, so it shows only when it is turned on. */}
+          <Text style={styles.group}>{t("חנות האפליקציות")}</Text>
+          <View style={styles.card}>
+            <View style={[styles.row, storeOn && styles.rowBorder]}>
+              <Ionicons name="storefront-outline" size={22} color={T.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowLabel}>{t("הצגת החנות")}</Text>
+                <Text style={styles.sub}>{storeOn ? t("בית מתחברת לחנות רק כשהיא פתוחה.") : t("כבויה: בית לא מתחברת לחנות.")}</Text>
+              </View>
+              <Switch value={storeOn} onValueChange={(on) => onChange("store", { ...(fullConfig.store || {}), on })} trackColor={{ true: T.accent }} testID="bayit-store-switch" />
+            </View>
+            {storeOn ? (
+              <TouchableOpacity style={styles.row} onPress={onOpenStore}>
+                <Text style={[styles.rowLabel, { flex: 1 }]}>{t("פתיחת החנות")}</Text>
                 <Ionicons name="chevron-back" size={16} color={T.textSecondary} />
               </TouchableOpacity>
             ) : null}
