@@ -37,8 +37,10 @@ function QrImage({ text, size }) {
 /**
  * Shows one code, or several (`texts`) one after another so a big app can
  * be scanned in parts. Tapping the code pauses and resumes; the arrows step.
+ * `status` is a line of news under the code, `busy` shows a wheel until there
+ * is a code, and `other` ({ label, onPress }) is a second way to share.
  */
-export function QrShowModal({ visible, text, texts, title, hint, onClose }) {
+export function QrShowModal({ visible, text, texts, title, hint, status, busy, other, onClose }) {
   const list = texts && texts.length ? texts : text ? [text] : [];
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -67,6 +69,10 @@ export function QrShowModal({ visible, text, texts, title, hint, onClose }) {
             <TouchableOpacity activeOpacity={1} disabled={!many} onPress={() => setPaused((p) => !p)}>
               <QrImage text={list[Math.min(index, list.length - 1)]} size={300} />
             </TouchableOpacity>
+          ) : busy ? (
+            <View style={styles.wait}>
+              <ActivityIndicator color={T.accent} />
+            </View>
           ) : null}
           {many ? (
             <View style={styles.partsRow}>
@@ -85,9 +91,15 @@ export function QrShowModal({ visible, text, texts, title, hint, onClose }) {
           <Text style={styles.hint}>
             {hint || t("בטלפון השני: עריכת המסכים ← סריקת קוד QR, ומכוונים את המצלמה לקוד.")}
           </Text>
+          {status ? <Text style={styles.status}>{status}</Text> : null}
           <TouchableOpacity style={styles.btn} onPress={onClose}>
             <Text style={styles.btnText}>{t("סגירה")}</Text>
           </TouchableOpacity>
+          {other ? (
+            <TouchableOpacity onPress={other.onPress} hitSlop={10}>
+              <Text style={styles.other}>{other.label}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -98,9 +110,11 @@ export function QrShowModal({ visible, text, texts, title, hint, onClose }) {
  * Scans a code with the camera. By default it takes one screens code and
  * calls onScanned(text). With `accept` (data -> { wrong } | { got, count } |
  * { done, ... }) it keeps scanning parts until accept says done, then calls
- * onScanned with that answer. `hint` and `wrongHint` are the texts shown.
+ * onScanned with that answer. `hint` and `wrongHint` are the texts shown;
+ * wrong can be a text of its own. `panel` takes the camera's place; when it
+ * is gone, the camera scans again.
  */
-export function QrScanModal({ visible, onScanned, onClose, accept, hint, wrongHint }) {
+export function QrScanModal({ visible, onScanned, onClose, accept, hint, wrongHint, panel }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [wrongCode, setWrongCode] = useState(false);
   const [progress, setProgress] = useState(null); // { got, count }
@@ -114,7 +128,7 @@ export function QrScanModal({ visible, onScanned, onClose, accept, hint, wrongHi
     setWrongCode(false);
     setProgress(null);
     if (permission && !permission.granted && permission.canAskAgain) requestPermission();
-  }, [visible, permission?.granted]);
+  }, [visible, permission?.granted, !panel]);
 
   const onBarcode = ({ data }) => {
     if (done.current || data === last.current) return;
@@ -127,7 +141,7 @@ export function QrScanModal({ visible, onScanned, onClose, accept, hint, wrongHi
         r = { wrong: true };
       }
       if (r?.wrong) {
-        setWrongCode(true);
+        setWrongCode(r.wrong);
         return;
       }
       setWrongCode(false);
@@ -146,7 +160,8 @@ export function QrScanModal({ visible, onScanned, onClose, accept, hint, wrongHi
   };
 
   let body;
-  if (!permission) body = <ActivityIndicator color="#fff" />;
+  if (panel) body = panel;
+  else if (!permission) body = <ActivityIndicator color="#fff" />;
   else if (!permission.granted)
     body = (
       <View style={{ gap: 12, padding: 20 }}>
@@ -172,7 +187,7 @@ export function QrScanModal({ visible, onScanned, onClose, accept, hint, wrongHi
         <View style={styles.frame} pointerEvents="none" />
         <Text style={[styles.scanText, styles.scanHint]}>
           {wrongCode
-            ? wrongHint || t("זה לא קוד של מסכים מהאפליקציה")
+            ? (typeof wrongCode === "string" && wrongCode) || wrongHint || t("זה לא קוד של מסכים מהאפליקציה")
             : progress
               ? t("נסרקו {0} מתוך {1} קודים. ממשיכים לכוון את המצלמה.", progress.got, progress.count)
               : hint || t("מכוונים את המצלמה לקוד QR של מסכים")}
@@ -198,6 +213,9 @@ const styles = themedStyles(() => StyleSheet.create({
   title: { fontSize: 17, fontWeight: "800", color: T.text, textAlign: "center" },
   partsRow: { flexDirection: "row", alignItems: "center", gap: 18 },
   parts: { fontSize: 14, fontWeight: "700", color: T.text, minWidth: 120, textAlign: "center" },
+  wait: { width: 300, height: 300, alignItems: "center", justifyContent: "center" },
+  status: { fontSize: 14, fontWeight: "700", color: T.text, textAlign: "center" },
+  other: { fontSize: 14, color: T.accent, textAlign: "center" },
   hint: { fontSize: 13, color: T.textSecondary, textAlign: "center", lineHeight: 19 },
   btn: { backgroundColor: T.accent, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 28, alignItems: "center" },
   btnText: { color: "#fff", fontSize: 15, fontWeight: "700" },

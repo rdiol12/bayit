@@ -151,6 +151,8 @@ export function miniAppIdFromUrl(url) {
 
 // ---- Sharing as a file -----------------------------------------------------
 
+const some = (v) => !!v && Object.keys(v).length > 0;
+
 /** A file with the mini app's design (pages, scripts), without its data. */
 export function buildMiniAppFile(app) {
   return {
@@ -166,6 +168,10 @@ export function buildMiniAppFile(app) {
       theme: app.theme || null,
       behavior: app.behavior || null,
       modules: Array.isArray(app.modules) ? app.modules : [],
+      // The packages it asks for (its package.json) and the fixes for them.
+      ...(some(app.packages) ? { packages: app.packages } : {}),
+      ...(some(app.nativePackages) ? { nativePackages: app.nativePackages } : {}),
+      ...(some(app.patches) ? { patches: app.patches } : {}),
       ...(app.widget ? { widget: app.widget } : {}),
       ...(cleanSplash(app.splash) ? { splash: cleanSplash(app.splash) } : {}),
       // Siri / Shortcuts actions and what it takes from the share menu (appSystem.js).

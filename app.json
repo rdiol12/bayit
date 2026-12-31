@@ -14,6 +14,10 @@
       "infoPlist": {
         "CADisableMinimumFrameDurationOnPhone": true,
         "UIFileSharingEnabled": true,
+        "NSLocalNetworkUsageDescription": "כדי להעביר אפליקציה ישר מטלפון לטלפון אחרי סריקת קוד QR, בלי אינטרנט.",
+        "NSBonjourServices": [
+          "_bayit-app._tcp"
+        ],
         "LSSupportsOpeningDocumentsInPlace": true,
         "CFBundleDocumentTypes": [
           {

@@ -1,4 +1,7 @@
 {
-  "ios": { "CFBundleDisplayName": "Bayit" },
+  "ios": {
+    "CFBundleDisplayName": "Bayit",
+    "NSLocalNetworkUsageDescription": "To move an app straight from phone to phone after scanning a QR code, with no internet."
+  },
   "android": { "app_name": "Bayit" }
 }

@@ -1,0 +1,9 @@
+{
+  "platforms": ["ios", "android"],
+  "ios": {
+    "modules": ["BayitNearModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.bayitnear.BayitNearModule"]
+  }
+}

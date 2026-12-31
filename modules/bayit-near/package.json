@@ -1,0 +1,9 @@
+{
+  "name": "bayit-near",
+  "version": "1.0.0",
+  "description": "Sends an app from one phone's Bayit straight to another's, to whoever scanned its code",
+  "private": true,
+  "license": "MIT",
+  "author": "SalaryPro",
+  "homepage": "https://github.com/rdiol12/bayit"
+}

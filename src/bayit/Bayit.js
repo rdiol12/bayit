@@ -108,6 +108,7 @@ import {
 import { themeOverrideOf, fontFamilyFor } from "./engine/miniAppTheme.js";
 import { readMiniAppFiles, writeMiniAppFiles, keepImage, readOutsideFile } from "./engine/miniAppFiles.js";
 import { loadAllAppDbs, allAppDbs, restoreAppDbs } from "./engine/appDb.js";
+import { AppFromLink } from "./engine/editor/AppQr.js";
 import { copyOpenedFile } from "../shared/widgetBridge.js";
 import useMiniAppLinks, { peekStartLink } from "./hooks/useMiniAppLinks.js";
 import { appIdOfQuickAction } from "./engine/appSystem.js";
@@ -131,7 +132,7 @@ import IpaApps from "./IpaApps.js";
 import OwnCode from "./own/OwnCode.js";
 import { canChangeOwnCode, ownNews } from "./own/store.js";
 import StoreScreen from "./store/StoreScreen.js";
-import { storeSettings } from "./store/link.js";
+import { storeAppFromLink, storeRoomFromLink, storeSettings } from "./store/link.js";
 import { connectRooms, keepInvite } from "./store/rooms.js";
 import { isBayitCode } from "./own/core.js";
 import { lastLaunchError, loadIpaApps, installedCode, appStatus, launchApp, absUri } from "./engine/ipaApps.js";
@@ -1065,6 +1066,15 @@ export default function App() {
       { text: tr("הדלקה"), onPress: () => { changeStore({ on: true }); keepInvite(appId, room); setStoreOpen({ appId }); } },
     ]);
   };
+  // A scanned code that leads to an app in the store.
+  const storeLink = (text) => {
+    const id = storeAppFromLink(text, storeSettings(fullConfigRef.current).address);
+    return id && (() => {
+      setMiniManager(null);
+      // The scanner's sheets go down before the store comes up.
+      setTimeout(() => openStoreApp(id, storeRoomFromLink(text)), 600);
+    });
+  };
   const homeAskedNow = useRef({});
   const isOnHomeScreen = (id, c = fullConfigRef.current) =>
     !!c.homeScreenAdded?.[id] || (id !== SALARY_APP_ID && !!findMiniApp(c, id)?.homeIconAdded);
@@ -1134,7 +1144,16 @@ export default function App() {
     onFile: openOutsideFile,
     onShare: shareToApp,
     onStore: openStoreApp,
+    onAdd: (link) => {
+      // Its question is drawn on the main screen, so sheets close first.
+      setMiniManager(null);
+      setMiniEditId(null);
+      setBayitSettings(false);
+      setAddLink(link);
+    },
   });
+
+  const [addLink, setAddLink] = useState(null); // an app's QR code, opened with the camera
 
   // Search, Siri / Shortcuts, the long-press menu of בית's icon, widget list
   // entries and the icon badge: the phone's own places for every app.
@@ -1635,6 +1654,7 @@ export default function App() {
               apps={miniApps}
               stores={fullConfig.miniAppData || {}}
               onClose={() => setMiniManager(null)}
+              storeLink={storeLink}
               onSaveApp={(app) => updateFullConfig((c) => saveMiniApp(c, app))}
               onAddApps={(apps) => updateFullConfig((c) => apps.reduce((acc, a) => saveMiniApp(acc, a), c))}
               onDeleteApp={(id) => {
@@ -1652,6 +1672,12 @@ export default function App() {
                 setMiniManager(null);
                 setMiniEditId(id);
               }}
+            />
+            <AppFromLink
+              link={appLockOn && locked ? null : addLink}
+              onAdd={(app) => updateFullConfig((c) => saveMiniApp(c, app))}
+              onDone={() => setAddLink(null)}
+              onOpenApp={openMiniAppById}
             />
             {editMini && editMiniLayout ? (
               <LayoutEditor

@@ -4,6 +4,7 @@ import { miniAppIdFromUrl } from "../engine/miniApps.js";
 import { storeAppFromLink, storeRoomFromLink } from "../store/link.js";
 import { widgetActionFromUrl } from "../engine/appWidgets.js";
 import { appIdOfResponse } from "../engine/appNotifications.js";
+import { isAddLink, readAddLink } from "../engine/appLink.js";
 import { appIdOfQuickAction, shareIdFromUrl } from "../engine/appSystem.js";
 import { initialQuickAction, addQuickActionListener } from "../../apps/salary/utils/quickActions.js";
 import { takePendingLink, addPendingLinkListener, takeSharedItems, addSharedListener } from "../../shared/widgetBridge.js";
@@ -35,8 +36,9 @@ const takeLink = () => {
  * Siri / Shortcuts ("פתח את מים בבית", or one of the app's actions).
  * Things shared to בית from another app's share menu go to onShare(shares).
  * An app in the store (salarypro://store?app=<id>) goes to onStore(id, room).
+ * An app's QR code scanned with the phone's camera goes to onAdd(link).
  */
-export default function useMiniAppLinks({ ready, onOpen, onFile, onShare, onStore }) {
+export default function useMiniAppLinks({ ready, onOpen, onFile, onShare, onStore, onAdd }) {
   const [pending, setPending] = useState(null);
   const handled = useRef(null);
 
@@ -53,6 +55,10 @@ export default function useMiniAppLinks({ ready, onOpen, onFile, onShare, onStor
       const store = storeAppFromLink(url);
       if (store) {
         setPending({ store, room: storeRoomFromLink(url), at: Date.now() });
+        return;
+      }
+      if (isAddLink(url)) {
+        setPending({ add: readAddLink(url), at: Date.now() });
         return;
       }
       const id = miniAppIdFromUrl(url);
@@ -121,6 +127,7 @@ export default function useMiniAppLinks({ ready, onOpen, onFile, onShare, onStor
     if (pending.shares) onShare?.(pending.shares);
     else if (pending.file) onFile?.(pending.file);
     else if (pending.store) onStore?.(pending.store, pending.room);
+    else if (pending.add) onAdd?.(pending.add);
     else onOpen(pending.id, pending.action ? { action: pending.action } : undefined);
   }, [ready, pending]);
 }

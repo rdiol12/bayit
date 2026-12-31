@@ -13,6 +13,10 @@ so a change reaches the phone in the first build made after it merged.
 
 ## December 31, 2026
 
+### A whole app in one QR code
+- "שיתוף בקוד QR" now shows one code that stands still, also for a big app, instead of dozens of codes one after another. Scanning it in האפליקציות שלי adds the app by itself, with all its screens, code and installed packages, and offers to open it. A small app is inside the code; a bigger one comes straight from the phone that shows the code, encrypted, over the same Wi-Fi or a hotspot, or between two iPhones even without a network. No server and no internet. What the app saved, its sign-ins and its permissions are not sent. The iPhone's camera can scan the code too: בית opens and asks before adding. The codes one after another are still there, for a network that blocks phones from each other and for older versions. Needs the new build on both phones
+- An app shared as a file or as several codes also carries the list of packages it needs. It was left out before
+
 ### בית's own code
 - The code editor is new, for the apps you built and for בית's own code. Typing stays quick in the longest files, with colors in all of them, and Hebrew can be typed in the code; two Hebrew texts side by side no longer change places on the screen. Above the keyboard: undo and redo, arrows that repeat while held, a select key that makes the arrows stretch the selection, the signs code needs, and a strip that offers names while you type (a name from another file brings its import) and actions for what is selected. Long lines wrap under their own indent, or scroll. Two fingers change the size of the letters. Runs on a build that has "הקוד של בית", without a new one
 - Many files at once: open files are tabs, each with its own undo and place, also after בית was closed. A few letters find a file, "חיפוש בכל הקבצים" searches and replaces in all of them, "חלקי הקובץ" lists the functions of a file and goes to a line, and "להגדרה" jumps to where a name is made, with a way back
