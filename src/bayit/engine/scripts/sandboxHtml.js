@@ -513,6 +513,18 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           var id = addCallback({ impl: impl, map: map, decode: dec });
           return ask("delegate", { callback: id, protocols: [].concat(protocols || []), selectors: Object.keys(map), returns: o.returns || null, types: o.types || null });
         };
+        // An address as the phone's own object, for a method that wants one: objc.url("https://...") or objc.url("/a/file").
+        root.url = function (address) { return { __url: String(address) }; };
+        // A plain C function: objc.c("AudioServicesPlaySystemSound", "v", ["I", 1104]). Pairs of a type
+        // letter (as in block) and a value; "^@" is a place the function fills, and then { value, out: [...] } comes back.
+        root.c = function (name, returns, args) {
+          var a = args || [], list = [];
+          for (var i = 0; i < a.length; i += 2) {
+            if (a[i] === "^@") { list.push({ t: "^@" }); i--; continue; }
+            list.push({ t: a[i], v: enc(a[i + 1]) });
+          }
+          return ask("cfunc", { name: String(name), returns: String(returns || "v"), args: list });
+        };
         // An Apple framework the app doesn't load by itself: objc.loadFramework("MapKit").
         root.loadFramework = function (name) { return ask("loadFramework", { name: String(name) }); };
       }

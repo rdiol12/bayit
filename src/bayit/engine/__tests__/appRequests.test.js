@@ -289,3 +289,31 @@ describe("more for apps: reminders, tones, files, other apps, salary", () => {
     await expect(handleAppRequest("remind", { op: "list" }, ctx)).rejects.toThrow();
   });
 });
+
+describe("plain C functions and raw answers", () => {
+  const { cleanRuntimeRequest } = require("../native/runtime.js");
+
+  test("a call is cleaned, and answers stay objects only when asked", () => {
+    expect(cleanRuntimeRequest({ lang: "objc", op: "cfunc", name: "AudioServicesPlaySystemSound", returns: "void", args: [{ t: "I", v: 1104, extra: 1 }, { t: "^@" }] }, "objc")).toEqual({
+      op: "cfunc", name: "AudioServicesPlaySystemSound", returns: "vo", args: [{ t: "I", v: 1104 }, { t: "^@", v: null }],
+    });
+    expect(() => cleanRuntimeRequest({ lang: "objc", op: "cfunc", name: "x", args: Array(17).fill({ t: "i", v: 0 }) }, "objc")).toThrow();
+    expect(cleanRuntimeRequest({ lang: "objc", op: "call", target: { class: "NSURL" }, name: "URLWithString:", args: ["https://a.b"], raw: true }, "objc").raw).toBe(true);
+    expect("raw" in cleanRuntimeRequest({ lang: "objc", op: "call", target: { class: "UIDevice" }, name: "currentDevice", raw: "yes" }, "objc")).toBe(false);
+  });
+
+  test("an app that isn't allowed can't call one", async () => {
+    const { handleAppRequest } = require("../appRequests.js");
+    let asked = 0;
+    await expect(handleAppRequest("runtime", { lang: "objc", op: "cfunc", name: "NSHomeDirectory", returns: "@" }, { allowNative: async () => { asked++; return false; } })).rejects.toThrow();
+    expect(asked).toBe(1);
+  });
+
+  test("the phone side takes only named functions, none that reach saved passwords", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../../../../modules/native-plugins/ios/SARuntime.m"), "utf8");
+    const names = src.slice(src.indexOf("*SACFunctions(void)"), src.indexOf("return names;")).match(/@"[A-Za-z]+"/g);
+    expect(names.length).toBeGreaterThan(10);
+    expect(names.filter((n) => /Sec|dl|mem|sys|exec|open|write\b/.test(n.replace("System", "")))).toEqual([]);
+    expect(src).toContain("if (![SACFunctions() containsObject:name])");
+  });
+});

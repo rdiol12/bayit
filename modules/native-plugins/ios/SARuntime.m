@@ -20,12 +20,18 @@
 //   delegate {callback, protocols, selectors, returns?, types?}
 //                                            an object that answers a delegate protocol; each call
 //                                            of one of its selectors is sent as an event
+//   cfunc    {name, args:[{t, v}], returns}  a plain C function, one of the list in
+//                                            callC (AudioServicesPlaySystemSound, UIImagePNGRepresentation):
+//                                            t and returns are type letters as in "block", and "^@" is a
+//                                            place for an object the function fills in
 //   loadFramework {name}                     loads an Apple system framework (MapKit, CoreMotion, ...)
 //   lastCrash                                what was running if SalaryApp crashed during a call
 //
 // Values: strings, numbers, booleans, null, arrays and dictionaries pass as
 // JSON. Other objects stay here and go back as {"__ref","class","description"};
 // pass {"__ref":"o3"} to use one again, and {"__class":"NSString"} for a class.
+// {"__url":"https://..."} or {"__url":"/a/file"} passes an NSURL. With "raw": true an
+// answer that is an object (not text or a number) stays here too, whatever its class.
 // Structs CGRect, CGPoint, CGSize, NSRange and UIEdgeInsets are dictionaries;
 // any other struct comes back as {"__struct", "__bytes", "values"?} and can be
 // passed back as is, or as {"values":[...]} when its fields are all numbers.
@@ -60,6 +66,7 @@ static NSMutableDictionary<NSString *, id> *sObjects;
 static NSUInteger sNext;
 static NSLock *sLock;
 static NSString *sOwner;  // the app making the current request, for the crash guard
+static __thread BOOL sRaw;  // "raw": the answer being built keeps objects as refs
 
 static NSError *SAError(NSString *text) {
   return [NSError errorWithDomain:@"SARuntime" code:1 userInfo:@{NSLocalizedDescriptionKey: text}];
@@ -140,6 +147,12 @@ static NSString *SAInflightPath(void) {
       Class c = NSClassFromString(d[@"__class"]);
       if (!c && error) *error = SAError([NSString stringWithFormat:@"No class named %@", d[@"__class"]]);
       return c;
+    }
+    if ([d[@"__url"] isKindOfClass:[NSString class]]) {
+      NSString *address = d[@"__url"];
+      NSURL *url = [address hasPrefix:@"/"] ? [NSURL fileURLWithPath:address] : [NSURL URLWithString:address];
+      if (!url && error) *error = SAError([NSString stringWithFormat:@"Bad address %@", address]);
+      return url;
     }
     if (d[@"__date"]) return [NSDate dateWithTimeIntervalSince1970:[d[@"__date"] doubleValue] / 1000.0];
     if ([d[@"__data"] isKindOfClass:[NSString class]]) return [[NSData alloc] initWithBase64EncodedString:d[@"__data"] options:0];
@@ -285,6 +298,7 @@ static double SANum(id v) {
     double d = [o doubleValue];
     return (isnan(d) || isinf(d)) ? [NSNull null] : o;
   }
+  if (sRaw && depth == 0) return @{@"__ref": [self keep:o], @"class": NSStringFromClass([o class]) ?: @"?", @"description": @""};
   if ([o isKindOfClass:[NSDate class]]) return @{@"__date": @([o timeIntervalSince1970] * 1000.0)};
   if ([o isKindOfClass:[NSURL class]]) return [o absoluteString];
   if ([o isKindOfClass:[NSData class]] && [o length] <= 1024 * 1024) return @{@"__data": [o base64EncodedStringWithOptions:0]};
@@ -430,6 +444,9 @@ static double SANum(id v) {
   NSString *what = [NSString stringWithFormat:@"%@ %@", object_isClass(target) ? NSStringFromClass(target) : NSStringFromClass([target class]), selName];
   NSData *mark = [NSJSONSerialization dataWithJSONObject:@{@"owner": sOwner ?: @"", @"call": what} options:0 error:nil];
   [mark writeToFile:SAInflightPath() atomically:NO];
+  // Delegates and blocks called meanwhile answer the usual way.
+  BOOL raw = sRaw;
+  sRaw = NO;
   @try {
     [inv invoke];
   } @catch (NSException *e) {
@@ -439,6 +456,7 @@ static double SANum(id v) {
   }
   [[NSFileManager defaultManager] removeItemAtPath:SAInflightPath() error:nil];
   if (sig.methodReturnLength > 0) [inv getReturnValue:rbuf.mutableBytes];
+  sRaw = raw;
   // An init method returns a retained object.
   id result = [self jsonFromBuffer:rbuf.mutableBytes type:rtype selector:isInit ? @"new" : selName];
   // A failed call (nil / NO / 0) that filled an NSError ** becomes an error.
@@ -490,6 +508,90 @@ static double SANum(id v) {
   [[NSFileManager defaultManager] removeItemAtPath:SAInflightPath() error:nil];
 }
 
+// A plain C function by name. On arm64 whole numbers and pointers go in one set
+// of registers and floating point values in another, each in its own order, so
+// one call shape with 8 of each fits every function here (a CGSize is two doubles).
+// Only these names: nothing that reaches the Keychain, memory or other files.
+static NSSet<NSString *> *SACFunctions(void) {
+  static NSSet *names;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    names = [NSSet setWithArray:@[
+      @"AudioServicesPlaySystemSound", @"AudioServicesPlayAlertSound", @"AudioServicesPlaySystemSoundWithCompletion",
+      @"UIImageJPEGRepresentation", @"UIImagePNGRepresentation", @"UIImageWriteToSavedPhotosAlbum", @"UISaveVideoAtPathToSavedPhotosAlbum",
+      @"UIGraphicsBeginImageContextWithOptions", @"UIGraphicsGetImageFromCurrentImageContext", @"UIGraphicsEndImageContext",
+      @"UTTypeCreatePreferredIdentifierForTag", @"UTTypeCopyPreferredTagWithClass",
+      @"NSTemporaryDirectory", @"NSHomeDirectory", @"NSSearchPathForDirectoriesInDomains",
+      @"UIAccessibilityIsVoiceOverRunning", @"UIAccessibilityIsReduceMotionEnabled", @"UIAccessibilityIsBoldTextEnabled",
+      @"UIAccessibilityIsReduceTransparencyEnabled", @"UIAccessibilityPostNotification", @"CACurrentMediaTime",
+    ]];
+  });
+  return names;
+}
+
++ (id)callC:(NSDictionary *)req error:(NSError **)error {
+  NSString *name = [req[@"name"] description];
+  if (![SACFunctions() containsObject:name]) { *error = SAError([NSString stringWithFormat:@"%@ is not one of the C functions an app can call", name]); return nil; }
+  void *fn = dlsym(RTLD_DEFAULT, name.UTF8String);
+  if (!fn) { *error = SAError([NSString stringWithFormat:@"No function named %@", name]); return nil; }
+  NSArray *args = [req[@"args"] isKindOfClass:[NSArray class]] ? req[@"args"] : @[];
+  NSString *returns = [req[@"returns"] isKindOfClass:[NSString class]] ? req[@"returns"] : @"v";
+  uint64_t x[8] = {0};
+  double v[8] = {0};
+  void *filled[8] = {0};
+  NSUInteger xi = 0, vi = 0, fi = 0;
+  NSMutableArray *keep = [NSMutableArray array];
+  for (NSDictionary *a in args) {
+    NSString *type = [a isKindOfClass:[NSDictionary class]] ? [a[@"t"] description] : @"";
+    unichar c = type.length ? [type characterAtIndex:0] : 0;
+    if (c == 'd' || c == 'f') {
+      if (vi == 8) { *error = SAError(@"A function can take up to 8 floating point values"); return nil; }
+      double d = SANum(a[@"v"]);
+      float f = (float)d;
+      if (c == 'd') v[vi++] = d;
+      else memcpy(&v[vi++], &f, sizeof f);
+      continue;
+    }
+    if (xi == 8) { *error = SAError(@"A function can take up to 8 objects and whole numbers"); return nil; }
+    if ([type isEqualToString:@"^@"]) {
+      x[xi++] = (uint64_t)(uintptr_t)&filled[fi++];
+      continue;
+    }
+    if (type.length != 1 || c >= 128 || !strchr("@#:cCsSiIlLqQB*^", (char)c)) { *error = SAError([NSString stringWithFormat:@"Unknown type %@", type]); return nil; }
+    if (![self fill:&x[xi++] type:type.UTF8String value:a[@"v"] keep:keep error:error]) {
+      if (!*error) *error = SAError(@"Bad argument");
+      return nil;
+    }
+  }
+  unichar r = returns.length ? [returns characterAtIndex:0] : 'v';
+  if (returns.length > 1 || r >= 128 || !strchr("v@#:cCsSiIlLqQBdf*", (char)r)) { *error = SAError([NSString stringWithFormat:@"Unknown type %@", returns]); return nil; }
+  uint64_t ri = 0;
+  double rd = 0;
+  float rf = 0;
+  BOOL raw = sRaw;
+  sRaw = NO;
+  [self markInflight:name];
+  @try {
+    if (r == 'd') rd = ((double (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double))fn)(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+    else if (r == 'f') rf = ((float (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double))fn)(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+    else ri = ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double))fn)(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+  } @catch (NSException *e) {
+    [self clearInflight];
+    *error = SAError([NSString stringWithFormat:@"%@: %@", e.name, e.reason ?: @""]);
+    return nil;
+  }
+  [self clearInflight];
+  sRaw = raw;
+  // Core Foundation's rule: what a function with Create or Copy in its name gives is the caller's to release.
+  NSString *hands = [name containsString:@"Create"] || [name containsString:@"Copy"] ? @"copy" : @"";
+  void *result = r == 'd' ? (void *)&rd : r == 'f' ? (void *)&rf : (void *)&ri;
+  id value = [self jsonFromBuffer:result type:returns.UTF8String selector:hands];
+  if (fi == 0) return value;
+  NSMutableArray *out = [NSMutableArray array];
+  for (NSUInteger i = 0; i < fi; i++) [out addObject:[self jsonFromBuffer:&filled[i] type:"@" selector:hands]];
+  return @{@"value": value ?: [NSNull null], @"out": out};
+}
+
 + (id)run:(NSDictionary *)req error:(NSError **)error {
   NSString *op = req[@"op"];
   if ([op isKindOfClass:[NSString class]] && [op hasPrefix:@"swift"]) return [SASwiftCall run:req error:error];
@@ -530,6 +632,7 @@ static double SANum(id v) {
     return [self methodsOf:cls];
   }
   if ([op isEqualToString:@"exists"]) return @(NSClassFromString([req[@"class"] description]) != nil);
+  if ([op isEqualToString:@"cfunc"]) return [self callC:req error:error];
   if ([op isEqualToString:@"block"]) return [self makeBlock:req error:error];
   if ([op isEqualToString:@"delegate"]) return [self makeDelegate:req error:error];
   if ([op isEqualToString:@"loadFramework"]) {
@@ -553,7 +656,7 @@ static double SANum(id v) {
   if ([op isEqualToString:@"symbol"]) {
     NSString *name = [req[@"name"] description];
     // Only names that look like Apple's object constants (FooBarKey, AVMediaTypeVideo).
-    NSRegularExpression *ok = [NSRegularExpression regularExpressionWithPattern:@"^[A-Z][A-Za-z0-9_]{2,80}$" options:0 error:nil];
+    NSRegularExpression *ok = [NSRegularExpression regularExpressionWithPattern:@"^(kCA|kUTType)?[A-Z][A-Za-z0-9_]{2,80}$" options:0 error:nil];
     if ([ok numberOfMatchesInString:name options:0 range:NSMakeRange(0, name.length)] != 1) { *error = SAError(@"Bad symbol name"); return nil; }
     __unsafe_unretained id *p = (__unsafe_unretained id *)dlsym(RTLD_DEFAULT, name.UTF8String);
     if (!p) { *error = SAError([NSString stringWithFormat:@"No symbol named %@", name]); return nil; }
@@ -675,11 +778,13 @@ static double SANum(id v) {
       @try {
         NSError *e = nil;
         sOwner = owner;
+        sRaw = [req[@"raw"] isEqual:@YES];
         value = [self run:req error:&e];
         error = e;
       } @catch (NSException *ex) {
         error = SAError([NSString stringWithFormat:@"%@: %@", ex.name, ex.reason ?: @""]);
       }
+      sRaw = NO;
     }
   };
   // UIKit wants the main thread; {"main": false} runs on the caller's thread.

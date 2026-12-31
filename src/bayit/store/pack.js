@@ -69,7 +69,7 @@ export function secretsIn(app) {
 
 /** What code can reach, by the words in it. The order is the order shown. */
 const REACH = [
-  ["native", /\b(objc|java|kotlin)\s*\.|\bswift\s*\.\s*(fn|auto|find)\b|\bapi\s*\.\s*(plugin|native)\b|<NativeView\b/],
+  ["native", /\bobjc\b|\b(java|kotlin)\s*\.|\bswift\s*\.\s*(fn|auto|find)\b|\bapi\s*\.\s*(plugin|native)\b|<NativeView\b/],
   ["internet", /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bWebView\b|\buseVideoPlayer\b|\bnotifications\s*\.\s*watch\b|\b(openUrl|open_url)\b|\b(axios|socket\.io-client|firebase)\b/],
   ["salaryWrite", /\b(saveShift|deleteShift|setSettings?|startShift|endShift|setJob)\b/],
   ["salaryRead", /\buseData\b|\bapi\s*\.\s*(salary|data)\b|\bsalary\s*\.\s*(month|jobs)\b|\bdata\s*\.\s*(net|gross|hours|shifts|month|goal|live)\b/],

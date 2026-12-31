@@ -13,6 +13,7 @@ so a change reaches the phone in the first build made after it merged.
 - More than 60 popular packages with Swift or Kotlin work with nothing to install, because בית has its own version of each: camera, location, sensors, sound and recording, files, contacts, calendar, notifications, gestures, animations and more. Each app asks for each private thing by itself, and its page shows what was allowed, with a switch
 - An app with a package בית can't run still opens: only that part stays empty, with the package's name
 - Fixed: an .ipa app opened from its own icon on the home screen didn't start by itself, and its signing page could fail to open
+- Direct phone access can call a short list of plain C functions (`objc.c`) and pass a real address (`objc.url`), and stays off until it's allowed for that app
 
 ### A store of apps
 - "חנות האפליקציות": people upload apps they built in בית, and others search them by name, read their code and add them; בית adds the app by itself. Each page shows who uploaded it, the maker's explanation, and how many added and liked it. Looking around needs no account; reading the code, adding and uploading need a user name and a password. The sign-in is kept encrypted on the phone. Off until it is turned on in בית's settings, and while it is off בית never contacts it. A link to an app in the store opens its page

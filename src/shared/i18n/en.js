@@ -1945,6 +1945,7 @@ export default {
   "הוספה ופתיחה": "Add and open",
   "האפליקציה גדולה מדי": "The app is too big",
   // ---- languages, packages and whole projects ----
+  "צריך גרסה חדשה של בית פעם אחת, עם הקריאה לפונקציות C": "This needs one new build of Bayit, with calls to C functions",
   "אפליקציות לדוגמה: ב-React, וגם ב-Python, ב-Lua, ב-Ruby, כדף אינטרנט וכפרויקט שלם. מוסיפים, פותחים, ואפשר לשנות להן את הקוד.": "Example apps: in React, and also in Python, Lua, Ruby, as a web page and as a whole project. Add one, open it, and change its code if you like.",
   "PyPI החזיר שגיאה {0}": "PyPI returned error {0}",
   "Python המלאה": "Full Python",

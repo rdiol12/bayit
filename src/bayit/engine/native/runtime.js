@@ -20,10 +20,10 @@ export const RUNTIME_OPS = [
   "call", "new", "get", "set", "methods", "exists", "symbol", "release", "releaseAll", "context", "activity",
   "block", "delegate", "loadFramework", "proxy",
   "swiftFind", "swiftType", "swiftWitness", "swiftCall", "swiftName", "swiftAuto",
-  "find",
+  "find", "cfunc",
 ];
 const SWIFT_OPS = ["swiftFind", "swiftType", "swiftWitness", "swiftCall", "swiftName", "swiftAuto"];
-const OBJC_ONLY = ["symbol", "block", "delegate", "loadFramework", ...SWIFT_OPS];
+const OBJC_ONLY = ["cfunc", "symbol", "block", "delegate", "loadFramework", ...SWIFT_OPS];
 const JAVA_ONLY = ["context", "activity", "proxy", "find"];
 const CALLBACK_ID = /^cb_[A-Za-z0-9_]{1,40}$/;
 const strings = (a, max = 40) => (Array.isArray(a) ? a.slice(0, max).map(String) : []);
@@ -87,6 +87,12 @@ export function cleanRuntimeRequest(args = {}, lang = runtimeLang()) {
     if (args.returns && typeof args.returns === "object") req.returns = args.returns;
     return req;
   }
+  // A plain C function (SARuntime.m, callC).
+  if (op === "cfunc") {
+    const list = Array.isArray(args.args) ? args.args : [];
+    if (list.length > 16) throw new Error(t("יותר מדי ערכים לפונקציה"));
+    return { op, name: String(args.name || ""), returns: String(args.returns || "v").slice(0, 2), args: list.map((a) => ({ t: String(a?.t || "").slice(0, 2), v: a?.v === undefined ? null : a.v })), ...(args.raw === true ? { raw: true } : {}), ...(typeof args.main === "boolean" ? { main: args.main } : {}) };
+  }
   if (op === "loadFramework") return { op, name: String(args.name || "") };
   // Kotlin / Java functions packed into SalaryApp, by name (JavaRuntime.kt).
   if (op === "find") return { op, query: String(args.query || "").slice(0, 120), package: String(args.package || "").slice(0, 200), limit: Math.min(Math.max(Math.trunc(Number(args.limit)) || 60, 1), 500) };
@@ -117,6 +123,7 @@ export function cleanRuntimeRequest(args = {}, lang = runtimeLang()) {
   if (op === "release") req.refs = (Array.isArray(args.refs) ? args.refs : []).map(String);
   req.args = Array.isArray(args.args) ? args.args : [];
   if (typeof args.main === "boolean") req.main = args.main;
+  if (args.raw === true) req.raw = true;
   return req;
 }
 
@@ -160,6 +167,7 @@ export async function runRuntime(args, appId, deliver) {
   let req = cleanRuntimeRequest(args);
   if (SWIFT_OPS.includes(req.op) && !(Native.bridgeVersion >= 5)) throw new Error(t("צריך גרסה חדשה של בית פעם אחת, עם הקריאה לפונקציות Swift"));
   if (req.op === "find" && !(Native.bridgeVersion >= 5)) throw new Error(t("צריך גרסה חדשה של בית פעם אחת, עם החיפוש של פונקציות Kotlin"));
+  if (req.op === "cfunc" && !(Native.bridgeVersion >= 6)) throw new Error(t("צריך גרסה חדשה של בית פעם אחת, עם הקריאה לפונקציות C"));
   if (req.op === "swiftAuto") req = await describeSwiftCall(req, (r) => ask({ ...r, owner: String(appId || "") }));
   if (req.callback) {
     if (typeof deliver !== "function") throw new Error(t("לא הייתה תשובה"));
