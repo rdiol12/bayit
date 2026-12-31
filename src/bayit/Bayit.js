@@ -128,6 +128,9 @@ import { deleteAppFiles } from "./engine/deleteApp.js";
 import Launcher, { SALARY_APP_ID } from "./Launcher.js";
 import BayitSettings from "./BayitSettings.js";
 import IpaApps from "./IpaApps.js";
+import OwnCode from "./own/OwnCode.js";
+import { canChangeOwnCode, ownNews } from "./own/store.js";
+import { isBayitCode } from "./own/core.js";
 import { lastLaunchError, loadIpaApps, installedCode, appStatus, launchApp, absUri } from "./engine/ipaApps.js";
 import * as IpaFS from "expo-file-system/legacy";
 import { SALARY_ICON_BASE64, SALARY_ICON_URI } from "../apps/salary/salaryIcon.js";
@@ -940,13 +943,34 @@ export default function App() {
       .then((e) => e && Alert.alert(tr("האפליקציה לא נפתחה"), tr("{0} חזר במקום. הסיבה: {1}", appName(), e)))
       .catch(() => {});
   }, []);
+  // בית's own code: its page, and what happened to it since the last launch.
+  const [ownCode, setOwnCode] = useState(null); // { importUri? } while the page is open
+  useEffect(() => {
+    if (!settingsLoaded || onboardingDone !== true) return;
+    const news = ownNews();
+    if (!news) return;
+    Alert.alert(
+      news === "failed" ? tr("הקוד ששונה לא נפתח") : tr("הותקנה בנייה חדשה של {0}", appName()),
+      news === "failed" ? tr("{0} חזרה לקוד הקודם. השינויים נשמרו.", appName()) : tr("השינויים שלך בקוד מחכים שתעבירו אותם אליה."),
+      [
+        { text: tr("סגירה"), style: "cancel" },
+        { text: tr("הקוד של בית"), onPress: () => setOwnCode({}) },
+      ],
+    );
+  }, [settingsLoaded, onboardingDone]);
   const openOutsideFile = async (url) => {
     if (/\.ipa(\?|$)/i.test(String(url))) {
       setIpaScreen({ importUri: copyOpenedFile(url) });
       return;
     }
     try {
-      const picked = await readOutsideFile(copyOpenedFile(url));
+      const copy = copyOpenedFile(url);
+      const picked = await readOutsideFile(copy);
+      // בית itself, shared from another phone or from GitHub.
+      if (picked.zip && canChangeOwnCode() && isBayitCode(picked.files.map((f) => f.name))) {
+        setOwnCode({ importUri: copy });
+        return;
+      }
       const { apps: added, modules, problems } = importPicked([picked]);
       if (added.length) {
         updateFullConfig((c) => added.reduce((acc, a) => saveMiniApp(acc, a), c));
@@ -1526,6 +1550,20 @@ export default function App() {
                 setBayitSettings(false);
                 setTimeout(() => setIpaScreen({}), 450);
               }}
+              onOwnCode={
+                canChangeOwnCode()
+                  ? () => {
+                      setBayitSettings(false);
+                      setTimeout(() => setOwnCode({}), 450);
+                    }
+                  : null
+              }
+            />
+            <OwnCode
+              visible={!!ownCode}
+              importUri={ownCode?.importUri}
+              onImported={() => setOwnCode((s) => (s ? { ...s, importUri: null } : s))}
+              onClose={() => setOwnCode(null)}
             />
             <IpaApps
               visible={!!ipaScreen}

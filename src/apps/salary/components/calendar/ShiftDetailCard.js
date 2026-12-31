@@ -2,10 +2,8 @@ import React from "react";
 import { shiftPayPercent } from "../../utils/shiftUtils.js";
 import { View, StyleSheet, TouchableOpacity, Alert } from "react-native";
 import Text from "../../../../shared/i18n/Text";
-import Animated, {
-  FadeInDown,
-  useAnimatedStyle,
-} from "react-native-reanimated";
+import Animated, { FadeInDown } from "react-native-reanimated";
+import { useShownWhileSwiped } from "../../../../shared/worklets.js";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "../../../../shared/i18n/Ionicons";
@@ -19,9 +17,7 @@ import {
 import { t } from "../../../../shared/i18n";
 
 function SwipeAction({ progress, children }) {
-  const style = useAnimatedStyle(() => ({
-    opacity: progress.value > 0 ? 1 : 0,
-  }));
+  const style = useShownWhileSwiped(progress);
   return (
     <Animated.View style={[styles.swipeActionWrap, style]}>
       {children}

@@ -14,7 +14,8 @@ import { View, Pressable, Platform, Text as RNText, Animated, Easing, useWindowD
 import Svg, { Path } from "react-native-svg";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { Ionicons } from "@expo/vector-icons";
-import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
+import Reanimated from "react-native-reanimated";
+import { useShownWhileSwiped } from "../../../shared/worklets.js";
 import SwipeSheet from "../../../shared/components/SwipeSheet.js";
 import { darkTheme as T } from "../../../shared/theme.js";
 import { AppIdContext, activeAppId, onActiveApp } from "../activeApp.js";
@@ -124,7 +125,7 @@ export function AppDatePicker({ value, mode = "date", minimumDate, maximumDate, 
  * blue flash on the calendar's shift card; same fix as PR 50).
  */
 function SwipeActions({ progress, children }) {
-  const shown = useAnimatedStyle(() => ({ opacity: progress && progress.value > 0 ? 1 : 0 }));
+  const shown = useShownWhileSwiped(progress);
   return <Reanimated.View style={[{ flexDirection: "row" }, shown]}>{children}</Reanimated.View>;
 }
 

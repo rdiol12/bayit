@@ -1,0 +1,9 @@
+{
+  "name": "bayit-own",
+  "version": "1.0.0",
+  "description": "Keeps the changes made to Bayit's own code from inside Bayit, and the switch that turns them off",
+  "private": true,
+  "license": "MIT",
+  "author": "SalaryPro",
+  "homepage": "https://github.com/rdiol12/bayit"
+}

@@ -6,6 +6,10 @@ so a change reaches the phone in the first build made after it merged.
 
 ## December 31, 2026
 
+### בית's own code
+- "הקוד של בית", in בית's settings: בית itself is now open like the apps inside it. "שיתוף בית" sends all of its code in one file, with the changes made to it and nothing of the person's own (no data, sign-ins or apps). "עדכון בית מקובץ" loads such a file from anyone, or a .zip of the project; "עדכון בית מ-GitHub" gets the newest code from the project's page. "עריכת הקוד של בית" opens every screen and file in the code editor, with a search and a check while typing. Running the changes opens בית again with them, without installing anything. Before a file is loaded, one line says that it runs with access to everything in בית. Needs the new build
+- If the changed code doesn't reach the first screen, the next launch goes back by itself to the version before it, or to the code בית was built with, and says why. In the iPhone's Settings, בית has a page with a switch for the built-in code. Code that needs a package this build doesn't have is not loaded. Native parts (Swift, Kotlin, permissions, packages) still need a build. After a new build, the changes can be moved to it. Needs the new build
+
 ### Apps inside בית
 - Apps fill the whole screen. A strip in בית's own colour used to show above every app, behind the clock. An app's own colour now goes up to the edge (its background, its header or the top of its gradient), and the clock and the battery turn white or black to be read on it. The salary app's blue header goes up too, and its lists run down to the bottom edge, behind the tab bar. The clock is white in the open apps switcher. Needs the new build
 - Every app has the salary app's home button, at the top right: a tap goes to בית's home screen and a long press opens the switcher. It sits in a thin row of its own, so it covers nothing of the app. It replaces the small handle and pulling the app down, and the chevron in apps with a title bar. Swiping from the edge still works. Web apps from .ipa files have the button too. Needs the new build

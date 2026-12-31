@@ -3,3 +3,5 @@ node_modules
 dist/
 .expo/
 coverage/
+src/bayit/own/loader.generated.js
+src/bayit/own/package-*.generated.js

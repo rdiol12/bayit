@@ -98,6 +98,7 @@ export default function BayitSettings({
   onOpenSalarySettings,
   onManageApps,
   onOpenIpa,
+  onOwnCode, // only on builds that can change their own code
 }) {
   const insets = useSafeAreaInsets();
   const [testing, setTesting] = useState(false);
@@ -188,6 +189,16 @@ export default function BayitSettings({
           </View>
 
           <View style={[styles.card, { marginTop: 16 }]}>
+            {onOwnCode ? (
+              <TouchableOpacity style={[styles.row, styles.rowBorder]} onPress={onOwnCode} testID="bayit-own-code">
+                <Ionicons name="code-slash-outline" size={22} color={T.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowLabel}>{t("הקוד של בית")}</Text>
+                  <Text style={styles.sub}>{t("שיתוף, עדכון מקובץ ושינוי כל מסך")}</Text>
+                </View>
+                <Ionicons name="chevron-back" size={16} color={T.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity style={styles.row} onPress={() => !testing && runSelfTest(setTesting)} testID="bayit-self-test">
               <Ionicons name="pulse-outline" size={22} color={T.accent} />
               <View style={{ flex: 1 }}>

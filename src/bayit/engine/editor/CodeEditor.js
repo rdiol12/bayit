@@ -90,12 +90,13 @@ function HelpModal({ visible, onClose, onUseExample }) {
  * Props: value, onCommit(text) (on blur and after tools), onDraft(text)
  * (every change), onTest(code) and onCheck(code) (sandbox answers), lang,
  * previewStyle, modules (for suggestions and the AI), title,
- * embedded (fills its parent: the app code workspace), aiFiles and
+ * embedded (fills its parent: the app code workspace), plain (without the
+ * help, suggestions and AI made for scripts), aiFiles and
  * onAiChanges (other files the AI may read and change).
  */
 export default function CodeEditor({
   value, onCommit, onDraft, onTest, onCheck, lang = "js", previewStyle, modules, title,
-  embedded = false, aiFiles, onAiChanges, onCursor,
+  embedded = false, aiFiles, onAiChanges, onCursor, plain = false,
 }) {
   const host = useScriptHost();
   const c = T.isDark ? CODE_COLORS.dark : CODE_COLORS.light;
@@ -236,8 +237,8 @@ export default function CodeEditor({
   };
 
   const suggestions = useMemo(
-    () => suggestionsAt(draft, sel.start, { lang, modules }),
-    [draft, sel.start, lang, modules],
+    () => (plain ? [] : suggestionsAt(draft, sel.start, { lang, modules })),
+    [draft, sel.start, lang, modules, plain],
   );
   const applySuggestion = (s) => {
     const { text, cursor } = insertSuggestion(draftRef.current, selRef.current.start, s);
@@ -524,7 +525,7 @@ export default function CodeEditor({
       {canFormat ? <ToolButton c={c} icon="color-wand-outline" label={t("סידור הקוד")} onPress={runFormat} /> : null}
       <ToolButton c={c} text="A−" label={t("הקטנת הגופן")} onPress={() => changeFont(-1)} disabled={fontSize <= FONT_MIN} />
       <ToolButton c={c} text="A+" label={t("הגדלת הגופן")} onPress={() => changeFont(1)} disabled={fontSize >= FONT_MAX} />
-      <ToolButton c={c} icon="sparkles-outline" label={t("עזרה מ-AI")} onPress={() => setAi(true)} />
+      {plain ? null : <ToolButton c={c} icon="sparkles-outline" label={t("עזרה מ-AI")} onPress={() => setAi(true)} />}
       <View style={{ flex: 1 }} />
       <RNText style={[F.status, { color: c.gutterText }]}>{`${lineOf(draft, sel.end).line}:${lineOf(draft, sel.end).col + 1}`}</RNText>
       {!embedded ? (
@@ -576,10 +577,12 @@ export default function CodeEditor({
           <Text style={styles.actionText}>{test?.running ? t("רץ…") : t("הרצת בדיקה")}</Text>
         </TouchableOpacity>
       ) : null}
-      <TouchableOpacity style={styles.actionBtn} onPress={() => setHelp(true)}>
-        <Ionicons name="help-circle-outline" size={16} color={T.accent} />
-        <Text style={styles.actionText}>{t("עזרה ודוגמאות")}</Text>
-      </TouchableOpacity>
+      {plain ? null : (
+        <TouchableOpacity style={styles.actionBtn} onPress={() => setHelp(true)}>
+          <Ionicons name="help-circle-outline" size={16} color={T.accent} />
+          <Text style={styles.actionText}>{t("עזרה ודוגמאות")}</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 

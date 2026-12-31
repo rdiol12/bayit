@@ -9,12 +9,8 @@ import {
 } from "react-native";
 import Text from "../../../shared/i18n/Text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Animated, {
-  FadeInDown,
-  interpolate,
-  Extrapolation,
-  useAnimatedStyle,
-} from "react-native-reanimated";
+import Animated, { FadeInDown } from "react-native-reanimated";
+import { useSlideWithSwipe } from "../../../shared/worklets.js";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import Ionicons from "../../../shared/i18n/Ionicons";
 import { darkTheme as T, themedStyles, getThemeName } from "../../../shared/theme.js";
@@ -25,18 +21,7 @@ import { sumContractHours } from "../utils/workHours.js";
 
 /** Delete button behind a row; slides in with the swipe. */
 function DeleteAction({ dragX, onPress }) {
-  const style = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateX: interpolate(
-          dragX.value,
-          [-100, 0],
-          [0, 100],
-          Extrapolation.CLAMP,
-        ),
-      },
-    ],
-  }));
+  const style = useSlideWithSwipe(dragX);
   return (
     <TouchableOpacity style={styles.deleteButton} onPress={onPress}>
       <Animated.View style={[styles.deleteInner, style]}>

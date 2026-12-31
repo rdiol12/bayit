@@ -34,6 +34,7 @@
 
 - [Home screen](#home-screen)
 - [Apps in Bayit: build an app inside the app](#apps-in-bayit-build-an-app-inside-the-app)
+- [Change Bayit from inside Bayit](#change-bayit-from-inside-bayit)
 - [The salary app](#the-salary-app)
 - [Install and run](#install-and-run)
 - [Build](#build)
@@ -194,6 +195,23 @@ Every app in Bayit, salary included, can have its own icon on the phone's home s
 <sub>Pictures are mockups with a sample app ("פתקים") and sample text.</sub>
 
 Each icon opens `salarypro://app?id=<id>`, which tells Bayit which app to open.
+
+## Change Bayit from inside Bayit
+
+Bayit's own code is open too. **הגדרות בית ← הקוד של בית** (Bayit settings, "Bayit's code"):
+
+- **Share Bayit**: one `.zip` with all of its JavaScript, your changes included. It holds code only: your data, sign-ins and apps are never read for it.
+- **Update from a file**: a `.zip` that someone shared, a zip of this project, or only the `.js` files that changed, in their folders (`src/...`).
+- **Update from GitHub**: the newest code on this project's `main`. A copy of the project puts its own address in `src/bayit/own/files.js`.
+- **Edit the code**: any file under `src/`, in the code editor. "Run the changes" opens Bayit again with them.
+
+A file someone gives you runs as Bayit itself, with access to everything in it, so load files from people you trust.
+
+**When a change breaks Bayit.** Code that doesn't reach the first screen is dropped at the next launch: Bayit goes back to the version before it, or to the code it was built with, and tells you the error. On iPhone you can also turn on **Settings → Bayit → Use the built-in code**. Your changes are kept, so you can fix them.
+
+**What still needs a build**: Swift and Kotlin, permissions, npm packages that are not in the app yet, and Reanimated worklets (kept together in `src/shared/worklets.js`). Bayit says so instead of loading such code. After you install a new build, it offers to move your changes to it.
+
+**How it works.** A build puts Bayit's sources in the app, with the number the bundler gave each file (`scripts/own-code.js`, called from `metro.config.js`). A changed file is compiled on the phone with the compiler the script sandbox already has. A small script that runs first (`src/bayit/own/loader.js`) defines it under the same number, and the bundler's runtime keeps the first definition. Everything you didn't change stays the fast, prebuilt code.
 
 ## The salary app
 
@@ -413,6 +431,7 @@ SalaryApp/
 │   │   ├── Launcher.js         # The home screen, a tile for each app
 │   │   ├── AuthScreen.js       # Face ID / passcode lock
 │   │   ├── hooks/              # Links and files opened from outside, permissions at launch
+│   │   ├── own/                # Changing Bayit's own code from inside it
 │   │   └── engine/             # The engine that runs apps: screens, blocks, scripts,
 │   │       ├── react/          #   React apps in a sandbox, drawn components,
 │   │       ├── scripts/        #   languages (JS, TS, Python, Lua), triggers,
@@ -433,7 +452,7 @@ SalaryApp/
 ├── targets/widget/             # The salary widget (SwiftUI / WidgetKit)
 ├── modules/                    # Native modules: widget, phone bridge, plugin loader
 ├── plugins/                    # Config plugins (widget, app name)
-└── scripts/                    # Building languages, examples, native packages, IPA packing
+└── scripts/                    # Building languages, examples, native packages, Bayit's own sources, IPA packing
 ```
 
 </details>
