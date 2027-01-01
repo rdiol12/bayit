@@ -21,7 +21,7 @@ import { validateLayout, LAYOUT_SCHEMA_VERSION } from "./layout.js";
 import { PROVIDED } from "./packages.js";
 import { cleanWidget } from "./appWidgets.js";
 import { windColors } from "./scripts/langs/windKit.js";
-import { findProject, projectParts, cleanPaths, publicEnv } from "./projectFiles.js";
+import { findProject, nativesOf, projectParts, cleanPaths, publicEnv } from "./projectFiles.js";
 import { cleanActions, cleanReceives } from "./appSystem.js";
 
 export const MINI_APP_FILE_KIND = "miniapp";
@@ -478,7 +478,7 @@ function appOfProject(project, all, { name, now }) {
   return {
     ...app,
     modules: parts.modules,
-    paths: cleanPaths({ files: parts.paths, aliases: parts.aliases, router: parts.router, env: publicEnv(all.filter((f) => /(^|\/)\.env(\.[\w.]+)?$/.test(f.name))), config, wind: /"(nativewind|uniwind|react-native-css|tailwindcss|twrnc)"/.test(JSON.stringify(project.pkg || {})) ? windColors(all) : null }),
+    paths: cleanPaths({ files: parts.paths, aliases: parts.aliases, router: parts.router, native: nativesOf(all, project.root), env: publicEnv(all.filter((f) => /(^|\/)\.env(\.[\w.]+)?$/.test(f.name))), config, wind: /"(nativewind|uniwind|react-native-css|tailwindcss|twrnc)"/.test(JSON.stringify(project.pkg || {})) ? windColors(all) : null }),
     packages: project.pkg ? manifestFromPackageJson(JSON.stringify(project.pkg)) || {} : {},
     ...(Object.keys(parts.requirements).length ? { pyPackages: cleanPyPackages(parts.requirements), pyFull: true } : {}),
     ...(patches.length ? { patches } : {}),
@@ -496,6 +496,7 @@ function appOfProject(project, all, { name, now }) {
 export function appsFromFiles(files, { name, isKnownType, now = Date.now() } = {}) {
   const project = findProject(files);
   files = (files || []).filter((f) => project || !/(^|\/)\.env[\w.]*$/.test(f.name));
+  if (!project) files = files.filter((f) => !/\.(swift|mm?|h|podspec)$/.test(f.name));
   if (project) return { apps: [appOfProject(project, files, { name, now })], modules: [], problems: [], packages: null, patches: [] };
   const apps = [];
   const problems = [];

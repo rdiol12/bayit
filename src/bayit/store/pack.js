@@ -86,7 +86,7 @@ const REACH = [
 export function reachOf(app) {
   const code = allCode(app);
   // A package that runs its own iPhone code reaches the phone as code with objc does.
-  const own = Object.values(app.packageLock?.npm || {}).some((v) => v?.[2] === "objc");
+  const own = Object.values(app.packageLock?.npm || {}).some((v) => v?.[2] === "objc") || !!app.paths?.native;
   return REACH.filter(([key, re]) => re.test(code) || (own && key === "native")).map(([key]) => key);
 }
 

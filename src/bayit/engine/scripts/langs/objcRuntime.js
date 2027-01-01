@@ -245,8 +245,10 @@ export const OBJC_RUNTIME = String.raw`
       return null;
     }
     function top(d) { for (var c = d, g = 0; c && g < 30; g++) { var u = chain(c); if (!u) return c.sup; c = u; } return null; }
-    var PLAIN = /^(NSObject|RCTEventEmitter|RCTViewManager|EXExportedModule|EXModule|NSProxy|NSOperation)$/;
+    var PLAIN = /^(NSObject|ExpoModule|Exception|GenericException|SharedObject|SharedRef|RCTEventEmitter|RCTViewManager|EXExportedModule|EXModule|NSProxy|NSOperation)$/;
     function fresh(d) { var x = new Obj(d); x.iv = {}; var list = []; for (var c = d; c; c = chain(c)) list.unshift(c); list.forEach(function (c) { Object.assign(x.iv, c.iv()); }); return x; }
+    // Swift's classes work out their first values by running code.
+    async function born(d) { var x = fresh(d), list = []; for (var c = d; c; c = chain(c)) if (c.start) list.unshift(c); for (var i = 0; i < list.length; i++) await list[i].start(x); return x; }
     async function call(x, sel, args) {
       var m = find(x.d, sel, "inst");
       if (m) return m(x, sel).apply(null, args);
@@ -294,7 +296,7 @@ export const OBJC_RUNTIME = String.raw`
       if (x instanceof Cls) return clsMsg(x, sel, args, box);
       if (x instanceof Alloc) {
         var d = known["$" + x.n];
-        if (d) return call(fresh(d), sel, args);
+        if (d) return call(await born(d), sel, args);
         if (NEW[x.n]) { var r = NEW[x.n](sel, args); if (r !== undefined) return r; }
         if (!/^init/.test(sel)) return send(await ask("new", { "class": x.n, init: "init", args: [] }), sel, args);
         return ask("new", { "class": x.n, init: sel, args: await Promise.all(args.map(function (a) { return out(a); })) });
@@ -678,7 +680,7 @@ export const OBJC_RUNTIME = String.raw`
     }
     R.toJS = toJS; R.plain = plain;
     var made = {};
-    function instance(n) { var d = known["$" + n]; if (!d) return null; return made["$" + n] || (made["$" + n] = (async function () { var m = find(d, "sharedInstance", "cls") && find(d, "allocWithZone:", "cls") ? await clsMsg(R.cl(n), "sharedInstance", []) : await call(fresh(d), "init", []); return m; })()); }
+    function instance(n) { var d = known["$" + n]; if (!d) return null; return made["$" + n] || (made["$" + n] = (async function () { var m = find(d, "sharedInstance", "cls") && find(d, "allocWithZone:", "cls") ? await clsMsg(R.cl(n), "sharedInstance", []) : await call(await born(d), "init", []); return m; })()); }
     async function argIn(t, v) {
       if (v === undefined) v = null;
       if (t.k === "int") return R.I(v); if (t.k === "float") return NUMS(v); if (t.k === "bool") return R.T(v);
@@ -729,6 +731,8 @@ export const OBJC_RUNTIME = String.raw`
       return res;
     };
     R.convert = function (t, v) { return conv(t + ":", [plain(v)]); }; R.known = Object.setPrototypeOf(known, null); R.instance = instance; R.send = R.msg;
+    /** What swiftRuntime.js builds on. */
+    R.inner = function () { return { Cls: Cls, Obj: Obj, Url: Url, Bytes: Bytes, Err: Err, Exc: Exc, Struct: Struct, JsObj: JsObj, Queue: Queue, Group: Group, Sem: Sem, MStr: MStr, NUL: NUL, OBJ: OBJ, known: known, exts: exts, made: made, find: find, chain: chain, top: top, isA: isA, call: call, send: send, native: native, back: back, out: out, mk: mk, equal: equal, cmp: cmp, str: str, err: err, isRef: isRef, isDict: isDict, later: later, quiet: quiet, main: MAINQ, back0: BACKQ, conv: conv, utf8: utf8, b64: b64, unb64: unb64, emit: o.emit, warn: warn, objc: objc, jsError: jsError, log: o.log || function () {} }; };
     return R;
   };
 })();

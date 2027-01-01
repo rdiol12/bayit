@@ -199,6 +199,8 @@ export async function pickTextFiles() {
   return out;
 }
 
+// A project's own iPhone modules (modules/x/ios/*.swift, ios/*.m), which can run as they are (packages.js).
+const IOS_FILE = /(^|\/)ios\/(?!(.*\/)?(Pods|build|\w*Tests)\/).*\.(swift|mm?|h|podspec)$/;
 const TEXT_FILE = /\.(json|jsx|tsx|js|ts|py|lua|rb|html?|css|mjs|txt|md|patch|diff)$/i;
 const MAX_FILE = 2 * 1024 * 1024;
 // Small pictures and sounds, for web apps (index.html in the .zip).
@@ -219,11 +221,11 @@ export const base64ToBytes = (b64) => {
 /** The text files inside a .zip: [{ name: path, text }], and small pictures and sounds as { name, dataUri } (folders, Mac extras and big files skipped). */
 export function textFilesInZip(bytes) {
   const entries = unzipSync(bytes, {
-    filter: (f) => ENV_FILE.test(f.name) || (TEXT_FILE.test(f.name) || (MEDIA[extOf(f.name)] && f.originalSize <= MAX_MEDIA)) && !/(^|\/)(__MACOSX|\.|node_modules\/)/.test(f.name) && f.originalSize <= MAX_FILE,
+    filter: (f) => ENV_FILE.test(f.name) || (TEXT_FILE.test(f.name) || IOS_FILE.test(f.name) || (MEDIA[extOf(f.name)] && f.originalSize <= MAX_MEDIA)) && !/(^|\/)(__MACOSX|\.|node_modules\/)/.test(f.name) && f.originalSize <= MAX_FILE,
   });
   return Object.keys(entries)
     .sort()
-    .map((name) => (ENV_FILE.test(name) ? { name, text: publicOnly(strFromU8(entries[name])) } : TEXT_FILE.test(name) ? { name, text: strFromU8(entries[name]) } : { name, dataUri: `data:${MEDIA[extOf(name)]};base64,${toBase64(entries[name])}` }));
+    .map((name) => (ENV_FILE.test(name) ? { name, text: publicOnly(strFromU8(entries[name])) } : TEXT_FILE.test(name) || IOS_FILE.test(name) ? { name, text: strFromU8(entries[name]) } : { name, dataUri: `data:${MEDIA[extOf(name)]};base64,${toBase64(entries[name])}` }));
 }
 
 /**

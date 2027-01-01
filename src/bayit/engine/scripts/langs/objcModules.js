@@ -9,16 +9,24 @@
 export const OBJC_MODULES = String.raw`
 (function () {
   self.__objcModules = async function (o) {
-    var emit = function () {}, app = {}, mods = {}, views = {}, early = [], errors = {};
+    var emit = function () {}, app = {}, args = [], expo = {}, mods = {}, views = {}, early = [], errors = {};
     var told = {}, say = function (n, t) { if (!told[n + t]) { told[n + t] = 1; o.report(n + ": " + t); } };
     var consts = self.__iosConstants(self.__iosNumbers);
     for (var i = 0; i < o.names.length; i++) await (async function (name) {
       try {
-        var c = self.__objcCompile(o.packages[name].objc);
+        var all = o.packages[name].objc, mine = {}, swift = {}, outside = [];
+        Object.keys(all).forEach(function (f) { if (/\.swift$/.test(f)) swift[f] = all[f]; else if (/\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(all[f]) && /\.mm?$/.test(f)) outside = outside.concat(externs(all[f])); else mine[f] = all[f]; });
+        var c = self.__objcCompile(mine);
         var R = self.__objcRuntime({ objc: o.objc, consts: consts, version: parseFloat(o.version) || 17,
           emit: function (m, n, body) { emit ? emit(n, body) : early.push([n, body]); },
           warn: function (t) { say(name, t); }, log: function (t) { if (app.log) app.log(t); }, exit: function () { if (app.exit) app.exit(); }, reload: function () { if (app.reload) app.reload(); } });
         await R.load(c);
+        if (Object.keys(swift).length) {
+          var S = self.__swiftRuntime(R), sc = self.__swiftCompile(swift, { api: self.__iosApi(await apiText()), consts: consts, enumText: self.__iosNumbers });
+          await S.load(sc);
+          outside.forEach(function (x) { var d = R.known["$" + x.objc]; if (d) { d.module = x.js; d.exports = x.methods; d.view = x.view || d.view; } });
+          var ex = await S.expo(); Object.keys(ex).forEach(function (n) { expo[n] = ex[n]; });
+        }
         var made = await R.modules();
         Object.keys(made).forEach(function (n) {
           var m = made[n], d = null;
@@ -30,6 +38,37 @@ export const OBJC_MODULES = String.raw`
         for (var n in made) await firsts(made[n], mods[n], name);
       } catch (e) { errors[name] = String((e && e.message) || e); say(name, errors[name]); }
     })(o.names[i]);
+
+    // The table of Apple's classes, kept small until a package needs it.
+    async function apiText() {
+      var t = self.__iosApiText; if (typeof t === "string") return t;
+      var s = atob(self.__iosApiZip), b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+      return self.__iosApiText = await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    }
+    // "@interface RCT_EXTERN_MODULE(Name, NSObject)": React Native's list of what a Swift class gives.
+    function externs(src) {
+      var out = [], text = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+      text.split(/@interface\s+/).slice(1).forEach(function (part) {
+        var m = /^RCT_EXTERN_(REMAP_)?MODULE\s*\(([^)]*)\)/.exec(part); if (!m) return;
+        var a = m[2].split(",").map(function (x) { return x.trim(); }), x = { js: m[1] && a[0] || a[m[1] ? 1 : 0].replace(/^RCT/, ""), objc: a[m[1] ? 1 : 0], methods: [], view: null };
+        var re = /_?RCT_(EXTERN_METHOD|EXTERN_REMAP_METHOD|EXTERN__BLOCKING_SYNCHRONOUS_METHOD|EXPORT_VIEW_PROPERTY|REMAP_VIEW_PROPERTY)\s*\(/g, k;
+        while ((k = re.exec(part))) {
+          var i = re.lastIndex, d = 1; for (; i < part.length && d; i++) { if (part[i] === "(") d++; if (part[i] === ")") d--; }
+          var body = part.slice(re.lastIndex, i - 1).trim(); re.lastIndex = i;
+          if (/VIEW/.test(k[1])) { var vp = body.split(",").map(function (y) { return y.trim(); }); x.view = x.view || {}; x.view[vp[0]] = { type: vp[vp.length - 1], key: vp.length > 2 ? vp[1] : vp[0] }; continue; }
+          var js = null; if (/REMAP/.test(k[1])) { js = body.slice(0, body.indexOf(",")).trim(); body = body.slice(body.indexOf(",") + 1).trim(); }
+          var now = /,\s*(true|false|YES|NO)\s*$/.exec(body); if (now) body = body.slice(0, now.index);
+          var sel = body.replace(/:\s*\(((?:[^()]|\([^()]*\))*)\)\s*(?:__unused\s+|\w+_UNUSED\s+)*\w+/g, function (_, t) { args.push(argType(t)); return ":"; }), args0 = args; args = [];
+          sel = sel.replace(/\s+/g, ""); x.methods.push({ js: js || sel.split(":")[0], sel: sel, args: args0, sync: /SYNC/.test(k[1]) || !!now && /true|YES/.test(now[1]) });
+        }
+        out.push(x);
+      });
+      return out;
+    }
+    function argType(t) {
+      t = t.replace(/\b(nonnull|nullable|__nullable|__nonnull|_Nullable|_Nonnull|const|__unused|id)\b(?=\s*\w)/g, "").replace(/<[^>]*>/g, "").replace(/[*\s]+/g, " ").trim();
+      return { k: /^(BOOL|bool)$/.test(t) ? "bool" : /^(double|float|CGFloat|NSTimeInterval)$/.test(t) ? "float" : /^(NSInteger|NSUInteger|int|long|int64_t|uint32_t|uint64_t|unsigned int)$/.test(t) ? "int" : "obj", n: t };
+    }
 
     // A synchronous method can't wait for the phone: with no values its answer is read once, before the app starts.
     async function firsts(m, face, pkg) {
@@ -47,7 +86,7 @@ export const OBJC_MODULES = String.raw`
           throw new Error(pkg + ": " + js + " answers at once on a phone, and here an answer takes a moment. Look for a version of it that gives a promise");
         };
       });
-      Object.keys(m.methods).forEach(function (js) { if (!base[js]) base[js] = m.methods[js]; });
+      Object.keys(m.methods).forEach(function (js) { if (!base[js]) base[js] = function () { var p = m.methods[js].apply(null, arguments); p.catch(function (e) { say(pkg, js + ": " + String((e && e.message) || e)); }); return p; }; });
       base.getConstants = function () { return m.constants; };
       if (!base.addListener) base.addListener = function () {};
       if (!base.removeListeners) base.removeListeners = function () {};
@@ -63,7 +102,8 @@ export const OBJC_MODULES = String.raw`
       } });
     }
     return {
-      any: Object.keys(mods).length > 0, errors: errors,
+      any: Object.keys(mods).length + Object.keys(expo).length > 0, errors: errors,
+      expo: function (n) { return expo[n] && expo[n].face; }, __names: function () { return Object.keys(expo); },
       get: function (n) { return typeof n === "string" ? mods[n] || mods["RCT" + n] : undefined; },
       start: function (f, a) { emit = f; app = a || {}; early.splice(0).forEach(function (x) { f(x[0], x[1]); }); },
       // new NativeEventEmitter(module): one set of listeners for all, and the module starts with the first.

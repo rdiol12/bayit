@@ -31,6 +31,10 @@ import { OBJC_COMPILER } from "./langs/objcCompiler.js";
 import { OBJC_RUNTIME } from "./langs/objcRuntime.js";
 import { OBJC_MODULES } from "./langs/objcModules.js";
 import { IOS_CONSTANTS } from "./langs/iosConstants.generated.js";
+import { SWIFT_PARSER } from "./langs/swiftParser.js";
+import { SWIFT_COMPILER } from "./langs/swiftCompiler.js";
+import { SWIFT_RUNTIME } from "./langs/swiftRuntime.js";
+import { IOS_API } from "./langs/iosApi.generated.js";
 
 /** Each extra language's code: its runtime, then how the sandbox runs it. */
 export const LANG_SOURCES = Object.fromEntries([
@@ -38,6 +42,8 @@ export const LANG_SOURCES = Object.fromEntries([
   ["ui", UI_KIT],
   // Packages that bring their own Objective-C.
   ["objc", `${OBJC_COMPILER}\n;${OBJC_RUNTIME}\n;${OBJC_MODULES}\n;self.__iosNumbers = ${JSON.stringify(IOS_CONSTANTS)};self.__sandboxLangs.objc = {};`],
+  // And those that bring Swift.
+  ["swiftpkg", `${SWIFT_PARSER}\n;${SWIFT_COMPILER}\n;${SWIFT_RUNTIME}\n;self.__iosApiZip = ${JSON.stringify(IOS_API)};self.__sandboxLangs.swiftpkg = {};`],
   ...Object.keys(LANG_ADAPTERS).map((lang) => [
     lang,
     // React apps also get Expo UI's modifiers (SwiftUI / Jetpack Compose), more of
@@ -1012,6 +1018,7 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
           // A package with its own Objective-C: its classes and constants first, then the app.
           if (own.length && m.os === "ios" && self.__installLang) {
             self.__installLang("objc");
+            self.__installLang("swiftpkg");
             self.__objcModules({ packages: m.packages, names: own, objc: makeBridge("objc"), version: m.osVersion, report: function (t) { postMessage({ type: "log", level: "warn", text: t }); } })
               .then(function (x) { m.__natives = x; go(); }, function (err) { postMessage({ type: "error", where: "start", error: String((err && err.message) || err) }); go(); });
           } else go();
@@ -1058,12 +1065,16 @@ export const SANDBOX_HTML = `<!DOCTYPE html>
       if (s) { clearInterval(s.timer); s.worker.terminate(); }
       var worker;
       try {
+        // The project's own iPhone modules, next to the packages it uses.
+        var mine = (m.paths && m.paths.native) || {};
+        if (m.os === "ios") Object.keys(mine).forEach(function (n) { m.packages = Object.assign({}, m.packages); m.packages["./" + n] = { version: "0", files: {}, entries: {}, objc: mine[n] }; });
         var need = langsOf({ lang: "jsx", modules: m.modules }).concat(m.wantsDb ? ["sql"] : [], m.os === "ios" && Object.keys(m.packages || {}).some(function (n) { return m.packages[n].objc; }) ? ["objc"] : []);
         // An app that is all in another language. The whole Python comes with the app, not from here.
         if (m.lang && m.lang !== "jsx") {
           need.push("ui");
           if (LANG_SRC[m.lang] && need.indexOf(m.lang) < 0 && !(m.lang === "python" && m.extras && m.extras.python)) need.push(m.lang);
         }
+        if (need.indexOf("objc") >= 0 && Object.keys(m.packages).some(function (n) { return Object.keys(m.packages[n].objc || {}).some(function (f) { return /\\.swift$/.test(f); }); })) need.push("swiftpkg");
         worker = new Worker(getSessionUrl(need));
       } catch (e) {
         return send({ session: sid, type: "error", fatal: true, error: String(e && e.message || e) });

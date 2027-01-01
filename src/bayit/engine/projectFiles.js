@@ -10,6 +10,8 @@
  * app's list of packages; appInstall.js installs them when it is opened.
  */
 
+import { objcSourceOf } from "./packages.js";
+
 const SKIP_DIRS = /(^|\/)(node_modules|android|ios|dist|build|web-build|coverage|__tests__|__mocks__|e2e|\.[^/]+|__pycache__|venv|site-packages)\//i;
 const SKIP_FILES = /(\.d\.ts|\.(test|spec|stories)\.[jt]sx?|(^|\/)(babel|metro|jest|webpack|vite|eslint|prettier|tailwind|postcss|react-native|app)\.config\.[cm]?[jt]s|(^|\/)(package-lock|tsconfig[^/]*|eas|app|composer|\.[^/]*)\.json|(^|\/)(setup|conftest)\.py|(^|\/)test_[^/]*\.py)$/i;
 const base = (p) => String(p).split("/").pop();
@@ -186,6 +188,31 @@ export function reachable(app, files, specifiersIn) {
   return files.filter((f) => seen.has(f));
 }
 
+/**
+ * The project's own iPhone modules, in Swift or Objective-C, as the sandbox runs
+ * them: { "modules/battery": { "ios/Battery.swift": text }, "ios": {...} } or null.
+ * Expo keeps each in a folder with expo-module.config.json; React Native, in ios/.
+ */
+export function nativesOf(all, root) {
+  const top = root ? `${root}/` : "";
+  const files = (all || []).filter((f) => f.name.startsWith(top) && typeof f.text === "string" && !/(^|\/)node_modules\//.test(f.name)).map((f) => ({ name: f.name.slice(top.length), text: f.text }));
+  const out = {};
+  const taken = [];
+  const add = (key, list) => {
+    const src = list.length ? objcSourceOf(Object.fromEntries(list.map((f) => [f.name, f.text]))) : null;
+    if (src) out[key] = src;
+  };
+  for (const c of files.filter((f) => base(f.name) === "expo-module.config.json" && f.name.includes("/"))) {
+    const dir = dirOf(c.name);
+    taken.push(`${dir}/`);
+    add(dir, files.filter((f) => f.name.startsWith(`${dir}/ios/`)).map((f) => ({ ...f, name: f.name.slice(dir.length + 1) })));
+  }
+  // The app's own start isn't a module, and a widget or a share window is a program of its own.
+  const own = files.filter((f) => f.name.startsWith("ios/") && /\.(swift|mm?|h)$/.test(f.name) && !taken.some((d) => f.name.startsWith(d)) && !/(^|\/)((App|Scene)Delegate\w*\.(swift|mm?|h)|main\.mm?|[\w-]*(Widget|Extension|Tests|Intent|Watch)\w*\/.*)$/.test(f.name));
+  add("ios", own);
+  return Object.keys(out).length ? out : null;
+}
+
 /** EXPO_PUBLIC_... values of a project's .env files: made to be in the app's code. */
 export function publicEnv(files) {
   const out = {};
@@ -206,7 +233,9 @@ export function cleanPaths(src) {
   const aliases = (Array.isArray(src.aliases) ? src.aliases : []).filter((a) => Array.isArray(a) && a.length === 2 && a.every((x) => typeof x === "string" && x.length <= 200)).slice(0, 60);
   const small = (v, max) => (v && typeof v === "object" && !Array.isArray(v) && JSON.stringify(v).length <= max ? JSON.parse(JSON.stringify(v)) : null);
   const wind = src.wind && typeof src.wind === "object" ? small(src.wind, 20000) : null;
+  const native = small(src.native, 600000);
+  const swift = native && Object.entries(native).slice(0, 40).every(([k, v]) => /^[\w@./-]{1,120}$/.test(k) && v && typeof v === "object" && Object.entries(v).every(([p, s]) => /\.(swift|mm?|h)$/.test(p) && typeof s === "string"));
   const env = small(src.env, 20000);
   const config = small(src.config, 20000);
-  return { files, aliases, ...(env && Object.values(env).every((x) => typeof x === "string") && Object.keys(env).length ? { env } : {}), ...(config ? { config } : {}), ...(wind && Object.values(wind).every((x) => typeof x === "string") ? { wind } : {}), ...(typeof src.router === "string" && /^[\w/-]{1,60}$/.test(src.router) ? { router: src.router } : {}) };
+  return { files, aliases, ...(swift && Object.keys(native).length ? { native } : {}), ...(env && Object.values(env).every((x) => typeof x === "string") && Object.keys(env).length ? { env } : {}), ...(config ? { config } : {}), ...(wind && Object.values(wind).every((x) => typeof x === "string") ? { wind } : {}), ...(typeof src.router === "string" && /^[\w/-]{1,60}$/.test(src.router) ? { router: src.router } : {}) };
 }

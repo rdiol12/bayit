@@ -188,9 +188,21 @@ export const hasNativeCode = (paths) =>
   );
 
 // Apple's frameworks and React Native itself: what a package's own code may lean on.
-const OWN_PODS = /^(React|RCT|Yoga|hermes|fmt|glog|boost|DoubleConversion|fast_float|SocketRocket|FBLazyVector)/;
+const OWN_PODS = /^(Expo$|ExpoModulesCore$|ExpoModulesTestCore$|React|RCT|Yoga|hermes|fmt|glog|boost|DoubleConversion|fast_float|SocketRocket|FBLazyVector)/;
+// What a package's Swift may import: Apple's frameworks and Expo's base, not somebody else's library.
+const APPLE = /^(ExpoModulesCore|Expo|React|React_\w+|RCT\w*|Foundation|UIKit|SwiftUI|Combine|CoreGraphics|CoreLocation|CoreTelephony|CoreMotion|CoreBluetooth|CoreMedia|CoreImage|CoreText|CoreServices|CoreData|CoreML|CoreNFC|CoreHaptics|CoreVideo|CoreAudio|CoreAudioKit|CoreSpotlight|MobileCoreServices|UniformTypeIdentifiers|AVFoundation|AVFAudio|AVKit|AudioToolbox|Accelerate|ActivityKit|AdSupport|AdServices|AppIntents|AppTrackingTransparency|AuthenticationServices|BackgroundTasks|CallKit|CarPlay|Charts|ClassKit|CloudKit|CommonCrypto|Contacts|ContactsUI|CryptoKit|Darwin|DeclaredAgeRange|DeviceActivity|DeviceCheck|Dispatch|EventKit|EventKitUI|ExternalAccessory|FamilyControls|GameController|GameKit|HealthKit|HealthKitUI|HomeKit|ImageIO|Intents|IntentsUI|JavaScriptCore|LinkPresentation|LocalAuthentication|ManagedSettings|MapKit|MediaPlayer|MessageUI|Metal|MetalKit|MultipeerConnectivity|MusicKit|NaturalLanguage|NearbyInteraction|Network|NetworkExtension|ObjectiveC|os|OSLog|PassKit|PDFKit|PencilKit|Photos|PhotosUI|PushKit|QuartzCore|QuickLook|QuickLookThumbnailing|RealityKit|ReplayKit|SafariServices|ScreenTime|Security|SensorKit|ShazamKit|Social|SoundAnalysis|Speech|SpriteKit|StoreKit|Swift|Symbols|SystemConfiguration|TipKit|Translation|UserNotifications|UserNotificationsUI|VideoToolbox|Vision|VisionKit|WatchConnectivity|WeatherKit|WebKit|WidgetKit|WorkoutKit|XCTest)$/;
 const ASIDE = /(^|\/)(examples?|demos?|samples?|tests?|__tests__|\w*Tests|docs|playground|fixtures|macos|osx|windows|tvos|watchos|Pods|node_modules)([-_ ][^/]*)?\//i;
 const CPP = /\bnamespace\s+\w+|\bstd::|\bjsi::|\btemplate\s*</;
+/** The text without its View(...) { } parts, which the phone would have to draw. */
+const noViews = (s) => {
+  let out = s;
+  for (let m; (m = /\bView\s*\([^)]*\)\s*\{/.exec(out)); ) {
+    let i = m.index + m[0].length;
+    for (let d = 1; i < out.length && d; i++) d += out[i] === "{" ? 1 : out[i] === "}" ? -1 : 0;
+    out = out.slice(0, m.index) + out.slice(i);
+  }
+  return out;
+};
 /**
  * The package's own Objective-C, when all of it can run in the sandbox
  * (scripts/langs/objcRuntime.js): it needs no library from elsewhere, and its
@@ -205,9 +217,13 @@ export function objcSourceOf(rawFiles) {
   }
   const out = {};
   let size = 0;
-  for (const p of paths) if (/\.(h|m|mm)$/.test(p) && !/^(android|cpp|windows|macos)\//.test(p)) size += (out[p] = read(p)).length;
+  for (const p of paths) if (/\.(h|m|mm|swift)$/.test(p) && !/^(android|cpp|windows|macos)\/|(^|\/)spm-\w+\/.*\.swift$|(^|\/)Package(@[\w.-]+)?\.swift$/.test(p)) size += (out[p] = read(p)).length;
   const code = Object.entries(out).filter(([p, s]) => /\.mm?$/.test(p) && !CPP.test(s.replace(/#\s*if(def)?\s+RCT_NEW_ARCH_ENABLED[\s\S]*?#\s*(else|endif)|-\s*\(std::shared_ptr<[\s\S]*?\n\}/g, "")));
-  if (size > 1536 * 1024 || !code.some(([, s]) => /\bRCT_EXPORT_MODULE\b/.test(s)) || code.some(([, s]) => /\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(s))) return null;
+  const swift = Object.entries(out).filter(([p]) => /\.swift$/.test(p)).map(([, s]) => s);
+  for (const s of swift) for (const m of s.matchAll(/^\s*(?:@[\w()]+\s+|(?:public|internal|private|fileprivate|package)\s+)*import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)/gm)) if (!APPLE.test(m[1]) && !paths.some((p) => p.split(/[/.]/).includes(m[1]) || /\.podspec$/.test(p) && read(p).includes(`module_name = '${m[1]}'`))) return null; // (a part of its own is fine)
+  // Somebody has to give JavaScript something: React Native's modules, or Expo's that are more than a view.
+  const gives = code.some(([, s]) => /\bRCT_EXPORT_MODULE\b/.test(s) || (swift.length > 0 && /\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(s))) || swift.some((s) => /\bModuleDefinition\b/.test(s) && (noViews(s).match(/\b(Async)?Function\s*\(/g) || []).length > (/\bView\s*\(/.test(s) ? 2 : 0));
+  if (size > 1536 * 1024 || !gives || code.some(([, s]) => /\bEX_(EXPORT|REGISTER)_(MODULE|SINGLETON_MODULE|EXPORTED_MODULE)\b/.test(s)) || (!swift.length && code.some(([, s]) => /\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(s)))) return null;
   return out;
 }
 

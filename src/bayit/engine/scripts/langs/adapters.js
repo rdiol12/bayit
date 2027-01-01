@@ -1258,6 +1258,8 @@ const JSX = String.raw`
           ["components", "components/index", "components/react-native-safe-area-context"].forEach(function (x) { builtins[n + "/" + x] = RN; });
         });
       }
+      // "expo" gives out everything of expo-modules-core too.
+      (function (core) { Object.keys(core).forEach(function (n) { if (n !== "default" && !(n in builtins.expo)) builtins.expo[n] = core[n]; }); })(builtins["expo-modules-core"]);
       builtins.expo.registerRootComponent = function (C) { RN.AppRegistry.registerComponent("main", function () { return C; }); };
       // Screens by files (expo-router), for a project that has them.
       var router = null;
@@ -1406,7 +1408,7 @@ const JSX = String.raw`
       var pkCompile = function (code, file) {
         code = code.replace(/\bimport\.meta\.url\b/g, '"file:///' + file + '"').replace(/\bimport\.meta\b/g, "({})");
         var ts = /\.tsx?$/.test(file);
-        if (!ts && !/(^|[\n;}])\s*(import|export)\b/.test(code) && !/<[A-Za-z][\w.-]*[\s\/>]/.test(code) && !/\.mjs$/.test(file)) return code;
+        if (!ts && !/(^|[\n;}]|\*\/)\s*(import|export)\b/.test(code) && !/<[A-Za-z][\w.-]*[\s\/>]/.test(code) && !/\.mjs$/.test(file)) return code;
         // Plain JavaScript that only looked like something else (minified code): as it is.
         if (!ts && !/\.mjs$/.test(file)) try { new Function(code); return code; } catch (e) {}
         var kinds = ts ? (/x$/.test(file) ? ["jsx", "typescript", "imports"] : ["typescript", "imports"]) : /@flow/.test(code) ? ["jsx", "flow", "imports"] : ["jsx", "imports"];
