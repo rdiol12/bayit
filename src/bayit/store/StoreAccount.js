@@ -44,7 +44,7 @@ function RecoveryCode({ code, onDone }) {
   );
 }
 
-function SignIn({ address, onDone, onAddress }) {
+function SignIn({ address, onDone }) {
   const [mode, setMode] = useState("login"); // login | join | forgot
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -99,7 +99,6 @@ function SignIn({ address, onDone, onAddress }) {
       ) : (
         <Button quiet label={t("יש לי חשבון, כניסה")} onPress={to("login")} testID="store-to-login" />
       )}
-      <Row icon="link-outline" label={t("כתובת החנות")} sub={address} onPress={onAddress} last />
     </ScrollView>
   );
 }
@@ -198,7 +197,7 @@ const stateOf = (a) => {
   return t("בחנות, גרסה {0}", String(a.version));
 };
 
-export function Mine({ address, session, onSession, apps, onSaveApp, onOpen, onAddress }) {
+export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
   const [me, setMe] = useState(null);
   const [error, setError] = useState(null);
   const [page, setPage] = useState(null); // { code } | { pick, entry } | { upload, entry } | { kind } | { manage }
@@ -226,7 +225,6 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen, onA
     return (
       <SignIn
         address={address}
-        onAddress={onAddress}
         onDone={async (r) => {
           await onSession(r);
           setPage(r.recovery ? { code: r.recovery } : null);
@@ -349,7 +347,6 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen, onA
       <View style={styles.card}>
         <Row icon="key-outline" label={t("החלפת סיסמה")} onPress={() => setPage({ kind: "password" })} testID="store-change-password" />
         <Row icon="document-lock-outline" label={t("קוד שחזור חדש")} onPress={() => setPage({ kind: "recovery" })} testID="store-new-code" />
-        <Row icon="link-outline" label={t("כתובת החנות")} sub={address} onPress={onAddress} />
         <Row icon="log-out-outline" label={t("התנתקות בטלפון הזה")} onPress={() => { ask(address, "/v1/logout", { token, body: {} }).catch(() => {}); onSession(null); }} testID="store-out" />
         <Row icon="phone-portrait-outline" label={t("התנתקות בכל הטלפונים")} onPress={() => sure(t("להתנתק בכל הטלפונים?"), "", t("התנתקות"), async () => {
           try {

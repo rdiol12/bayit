@@ -20,7 +20,8 @@ so a change reaches the phone in the first build made after it merged.
 ### A store of apps
 - "חנות האפליקציות": people upload apps they built in בית, and others search them by name, read their code and add them; בית adds the app by itself. Each page shows who uploaded it, the maker's explanation, and how many added and liked it. Looking around needs no account; reading the code, adding and uploading need a user name and a password. The sign-in is kept encrypted on the phone. Off until it is turned on in בית's settings, and while it is off בית never contacts it. A link to an app in the store opens its page
 - Games on two phones or more: `api.rooms` in an app opens a room with a six-letter code, and the players' phones pass messages through the store's server. בית asks before the first game, and shows a player's name to the others only if they agree. Works only while the store is on
-- The store itself is a small server that anyone can run, in `store-server`: no packages, it never runs what is uploaded, and new apps wait for the owner's approval
+- New apps wait for the store owner's approval, and the store never runs what is uploaded
+- בית connects to one store only: its address is built in and can't be changed in the app. The store's server is not part of this project
 
 ## December 31, 2026
 

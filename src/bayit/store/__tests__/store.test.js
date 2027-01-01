@@ -1,7 +1,7 @@
 jest.mock("react-native", () => ({ Appearance: { setColorScheme() {}, getColorScheme: () => "light" }, Platform: { OS: "ios" } }), { virtual: true });
 const mockVault = {};
 jest.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6, getItemAsync: async (k) => mockVault[k] ?? null, setItemAsync: async (k, v) => { mockVault[k] = v; }, deleteItemAsync: async (k) => { delete mockVault[k]; } }), { virtual: true });
-import { cleanAddress, storeAppFromLink, storeAppLink, storeSettings, storeWebLink } from "../link.js";
+import { STORE_ADDRESS, storeAppFromLink, storeAppLink, storeSettings, storeWebLink } from "../link.js";
 import { addedApp, appFromStore, packApp, printOf, reachOf, secretsIn, updatedApp } from "../pack.js";
 import { ask, loadSession, saveSession } from "../client.js";
 import { appsFromFiles, createMiniApp, setModule } from "../../engine/miniApps.js";
@@ -10,10 +10,9 @@ const known = () => true;
 const reactApp = (code, extra = {}) => ({ ...createMiniApp({ name: "Water", emoji: "💧", now: 1000, react: code }), ...extra });
 
 describe("address and links", () => {
-  test("only a plain https address", () => {
-    expect(cleanAddress(" https://Store.Example.com/ ")).toBe("store.example.com");
-    expect(cleanAddress("store.example.com:8443")).toBe("store.example.com:8443");
-    for (const bad of ["", "http://store.example.com", "store.example.com/x", "user@store.example.com", "localhost", "a b.com", "store.example.com?x", "javascript:alert(1)", "-a.com", null]) expect(cleanAddress(bad)).toBe(null);
+  test("one address, and nothing that was saved or opened changes it", () => {
+    expect(STORE_ADDRESS).toMatch(/^([a-z0-9-]+\.)+[a-z]{2,24}$/);
+    for (const address of [undefined, "", "other.example.com", "https://other.example.com", null, 5, {}]) expect(storeSettings({ store: { on: true, address } }).address).toBe(STORE_ADDRESS);
   });
   test("a link opens an app of this store only", () => {
     const id = "abcdefg234";
@@ -25,7 +24,7 @@ describe("address and links", () => {
   test("off until it is turned on", () => {
     expect(storeSettings({}).on).toBe(false);
     expect(storeSettings({ store: { on: "yes" } }).on).toBe(false);
-    expect(storeSettings({ store: { on: true, address: "S.example.com", favorites: [{ id: "abcdefg234" }, { id: "../x" }, null] } })).toEqual({ on: true, address: "s.example.com", favorites: [{ id: "abcdefg234" }] });
+    expect(storeSettings({ store: { on: true, address: "S.example.com", favorites: [{ id: "abcdefg234" }, { id: "../x" }, null] } })).toEqual({ on: true, address: STORE_ADDRESS, favorites: [{ id: "abcdefg234" }] });
   });
 });
 

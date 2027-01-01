@@ -256,7 +256,7 @@ People upload apps they built in Bayit, and others find them, read their code an
 - Favorites stay on the phone.
 - **Games on two phones:** an app can open a room for 2 to 8 players, who join with a six-letter code. See `api.rooms` under [More for React apps](#more-for-react-apps).
 
-The store is a small server that anyone can run: [`store-server`](store-server/README.md). Its address is typed in Bayit, or set for everyone in `src/bayit/store/link.js`.
+Bayit connects to one store only, and its address can't be changed in the app. The store's server is not part of this project.
 
 ## Change Bayit from inside Bayit
 

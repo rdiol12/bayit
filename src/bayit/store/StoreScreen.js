@@ -17,8 +17,8 @@ import { tokenize, CODE_COLORS } from "../engine/editor/codeTokens.js";
 import { neededBy, installNeeded, appLang } from "../engine/appInstall.js";
 import { addedApp, appFromStore, reachOf, updatedApp } from "./pack.js";
 import { ask, loadSession, saveSession } from "./client.js";
-import { cleanAddress, storeSettings, storeWebLink } from "./link.js";
-import { Button, Counts, Field, Header, Row, styles, Tile } from "./parts.js";
+import { storeSettings, storeWebLink } from "./link.js";
+import { Button, Counts, Header, Row, styles, Tile } from "./parts.js";
 import { Mine } from "./StoreAccount.js";
 
 const SORTS = [
@@ -350,35 +350,6 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
   );
 }
 
-/** Asks for the store's address, when Bayit has none or the user changes it. */
-function AddressPage({ address, onSave }) {
-  const [text, setText] = useState(address || "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
-  const save = async () => {
-    const next = cleanAddress(text);
-    if (!next) return setError(t("הכתובת לא תקינה. דוגמה: {0}", "store.example.com"));
-    setBusy(true);
-    setError(null);
-    try {
-      const info = await ask(next, "/v1/info");
-      if (info.store !== "bayit") throw new Error(t("בכתובת הזו אין חנות של בית."));
-      onSave(next);
-    } catch (e) {
-      setError(e.message);
-      setBusy(false);
-    }
-  };
-  return (
-    <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-      <Text style={styles.text}>{t("בית מתחברת רק לכתובת שרשומה כאן. החלפת כתובת מנתקת את החשבון בטלפון הזה.")}</Text>
-      <Field label={t("כתובת החנות")} ltr value={text} onChangeText={setText} placeholder="store.example.com" autoCapitalize="none" autoCorrect={false} keyboardType="url" testID="store-address" />
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <Button label={t("שמירה")} busy={busy} onPress={save} testID="store-address-save" />
-    </ScrollView>
-  );
-}
-
 const TABS = [
   { key: "browse", icon: "storefront", label: "אפליקציות" },
   { key: "favorites", icon: "star", label: "מועדפים" },
@@ -394,7 +365,7 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
   const { address, favorites } = storeSettings(fullConfig);
   const [session, setSession] = useState(undefined); // undefined while it is read
   const [tab, setTab] = useState("browse");
-  const [stack, setStack] = useState([]); // pages over the tab: { app } | { file } | { address }
+  const [stack, setStack] = useState([]); // pages over the tab: { app } | { file }
   const [updates, setUpdates] = useState([]);
   const top = stack[stack.length - 1] || null;
   const push = (page) => setStack((s) => [...s, page]);
@@ -405,8 +376,7 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
     if (!visible) return undefined;
     let live = true;
     setSession(undefined);
-    if (address) loadSession(address).then((s) => live && setSession(s));
-    else setSession(null);
+    loadSession(address).then((s) => live && setSession(s));
     return () => {
       live = false;
     };
@@ -416,7 +386,7 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
     if (!visible) {
       setStack([]);
       setTab("browse");
-    } else if (linkAppId && address) {
+    } else if (linkAppId) {
       setStack([{ app: linkAppId }]);
       onLinkOpened?.();
     } else if (startTab) setTab(startTab);
@@ -425,7 +395,7 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
   // Newer versions of the apps that came from here: asked only while the store is open.
   const fromStore = apps.filter((a) => a.store?.id && !a.store.mine).map((a) => `${a.store.id}:${a.store.version}`).join();
   useEffect(() => {
-    if (!visible || !address) return undefined;
+    if (!visible) return undefined;
     const mine = apps.filter((a) => a.store?.id && !a.store.mine);
     if (!mine.length) return setUpdates([]);
     let live = true;
@@ -494,17 +464,6 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
   };
 
   const page = () => {
-    if (!address || top?.address)
-      return (
-        <AddressPage
-          address={address}
-          onSave={(next) => {
-            if (next !== address) signIn(null);
-            onChangeStore({ address: next });
-            setStack([]);
-          }}
-        />
-      );
     if (session === undefined) return <View style={styles.body}><ActivityIndicator color={T.accent} /></View>;
     if (top?.file) return <CodePage file={top.file} />;
     if (top?.app)
@@ -538,11 +497,11 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
         />
       );
     if (tab === "mine")
-      return <Mine address={address} session={session} onSession={signIn} apps={apps} onSaveApp={onSaveApp} onOpen={(id) => push({ app: id })} onAddress={() => push({ address: true })} />;
+      return <Mine address={address} session={session} onSession={signIn} apps={apps} onSaveApp={onSaveApp} onOpen={(id) => push({ app: id })} />;
     return <Browse address={address} installed={localOf} updates={updates} onOpen={(id) => push({ app: id })} onUpdate={update} />;
   };
 
-  const title = !address || top?.address ? t("כתובת החנות") : top?.file ? top.file.name : top?.app ? "" : t("חנות האפליקציות");
+  const title = top?.file ? top.file.name : top?.app ? "" : t("חנות האפליקציות");
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={top ? pop : onClose}>
       <SafeAreaView style={styles.sheet} testID="store">
@@ -550,7 +509,7 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
           <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
             <Header title={title} left={top ? t("חזרה") : t("סגירה")} onLeft={top ? pop : onClose} />
             <View style={{ flex: 1 }}>{page()}</View>
-            {!top && address ? (
+            {!top ? (
               <View style={styles.tabs}>
                 {TABS.map((x) => (
                   <TouchableOpacity key={x.key} style={styles.tab} onPress={() => setTab(x.key)} accessibilityRole="tab" accessibilityState={{ selected: tab === x.key }} testID={`store-tab-${x.key}`}>
