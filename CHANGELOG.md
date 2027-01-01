@@ -6,6 +6,11 @@ so a change reaches the phone in the first build made after it merged.
 
 ## January 1, 2027
 
+### The connection to the store is a closed part
+- The part of בית that talks to the store (signing in, sending and bringing apps, updates) comes ready-made. It isn't shown in the code editor, in its search or in a shared copy, and can't be changed there. Everything else in בית stays open to change
+- A copy of בית that somebody shares works with the connection that is already on the phone that loads it. A phone with an older בית updates first
+- Signing in stays as it was: nobody has to sign in again after the update
+
 ### Updating with one tap
 - When there is a new version, a line on the home screen says so. Its page shows what changed and has one button, "עדכון": בית brings the new code, checks it and opens again, without installing. It is in the downloads page like everything else that comes, so you can close the page and carry on, and install when you want. The same page goes back to the version before
 - Each update is signed, and the phone checks the signature with a key that is part of בית's code. The server it comes from can't make or change one. A version that is older, cut off or changed on the way isn't installed, and a version that doesn't reach the first screen goes back by itself, with everything as it was
@@ -39,7 +44,7 @@ so a change reaches the phone in the first build made after it merged.
 - "חנות האפליקציות": people upload apps they built in בית, and others search them by name, read their code and add them; בית adds the app by itself. Each page shows who uploaded it, the maker's explanation, and how many added and liked it. Looking around needs no account; reading the code, adding and uploading need a user name and a password. The sign-in is kept encrypted on the phone. Off until it is turned on in בית's settings, and while it is off בית never contacts it. A link to an app in the store opens its page
 - Games on two phones or more: `api.rooms` in an app opens a room with a six-letter code, and the players' phones pass messages through the store's server. בית asks before the first game, and shows a player's name to the others only if they agree. Works only while the store is on
 - New apps wait for the store owner's approval, and the store never runs what is uploaded
-- בית connects to one store only: its address is built in and can't be changed in the app. The store's server is not part of this project
+- בית connects to one store only: its address is built in and can't be changed in the app
 
 ## December 31, 2026
 

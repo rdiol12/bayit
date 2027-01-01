@@ -7,10 +7,10 @@
  *                        native parts. Without it they are told to install.
  */
 export const RELEASE = {
-  version: "2.1.1",
+  version: "2.1.3",
   notes: {
-    he: ["עדכון של בית בלחיצה אחת, עם מה שהשתנה ועם חזרה לגרסה הקודמת"],
-    en: ["Update Bayit with one tap, see what changed, and go back to the version before"],
+    he: ["החיבור לחנות הוא חלק סגור: הוא לא מופיע בעורך הקוד, בחיפוש ובשיתוף של בית. כל שאר הקוד נשאר פתוח לשינוי", "לא צריך להתחבר שוב לחנות"],
+    en: ["The connection to the store is a closed part: it isn't in the code editor, its search or a shared copy of Bayit. All the rest stays open to change", "No need to sign in to the store again"],
   },
   withoutBuild: false,
 };

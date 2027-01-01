@@ -9,7 +9,8 @@ import { getLanguage, t } from "../../shared/i18n";
 import { darkTheme as T } from "../../shared/theme.js";
 import { importPicked, leftOut } from "../engine/importPicked.js";
 import { pickTextFiles } from "../engine/miniAppFiles.js";
-import { ask, MAX_SENT } from "./client.js";
+import { changeAccount, confirmEmail, myAccount, removeEmail, sendCode, setEmail as connectEmail, signIn, signOut, storeOffers, takeDown, uploadApp } from "./api.js";
+import { MAX_SENT } from "./errors.js";
 import { envOf, packApp, printOf, secretsIn } from "./pack.js";
 import { dropDownloads, withExactPackages, withOwnFiles } from "./ready.js";
 import { Button, Counts, Field, Row, styles, Tile } from "./parts.js";
@@ -51,7 +52,7 @@ function RecoveryCode({ code, onDone }) {
 }
 
 /** Joining, signing in, and a forgotten password (forgot: asking for a code by mail; code: using one). */
-function SignIn({ address, onDone }) {
+function SignIn({ onDone }) {
   const [mode, setMode] = useState("login"); // login | join | forgot | code
   const [store, setStore] = useState({ mail: false, signups: true });
   const [name, setName] = useState("");
@@ -65,11 +66,11 @@ function SignIn({ address, onDone }) {
   const [error, setError] = useState(null);
   useEffect(() => {
     let live = true;
-    ask(address, "/v1/info").then((r) => live && setStore({ mail: r.mail === true, signups: r.signups !== false }), () => {});
+    storeOffers().then((r) => live && setStore(r), () => {});
     return () => {
       live = false;
     };
-  }, [address]);
+  }, []);
   const to = (next, said = null) => {
     setMode(next);
     setError(null);
@@ -83,7 +84,7 @@ function SignIn({ address, onDone }) {
     try {
       const lang = getLanguage();
       if (mode === "forgot") {
-        await ask(address, "/v1/forgot", { body: { who: name.trim(), lang } });
+        await sendCode(name.trim(), lang);
         // The store answers the same for everybody, so this can't say more.
         if (name.includes("@")) setName("");
         setPassword("");
@@ -93,7 +94,7 @@ function SignIn({ address, onDone }) {
       if (mode === "code") body.code = code;
       if (mode === "join" && store.mail && email.trim()) body.email = email.trim();
       if (mode === "join" && byInvite) body.invite = invite.trim();
-      return onDone(await ask(address, { login: "/v1/login", join: "/v1/register", code: "/v1/recover" }[mode], { body }));
+      return onDone(await signIn(mode, body));
     } catch (e) {
       setError(e.message);
       return setBusy(false);
@@ -161,7 +162,7 @@ function SignIn({ address, onDone }) {
 }
 
 /** The account's address: a code goes to it, and once it is entered here the address counts. sent: a code is already on its way there. */
-function EmailPage({ address, token, sent, has, onDone, onCancel }) {
+function EmailPage({ token, sent, has, onDone, onCancel }) {
   const [to, setTo] = useState(sent || null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -179,17 +180,17 @@ function EmailPage({ address, token, sent, has, onDone, onCancel }) {
     setBusy(false);
   };
   const send = run(async () => {
-    const r = await ask(address, "/v1/email", { token, seconds: 40, body: { email: email.trim(), password, lang: getLanguage() } });
+    const r = await connectEmail(token, { email: email.trim(), password, lang: getLanguage() });
     setPassword("");
     setCode("");
     setTo(r.sent);
   });
   const confirm = run(async () => {
-    await ask(address, "/v1/email/confirm", { token, body: { code, lang: getLanguage() } });
+    await confirmEmail(token, { code, lang: getLanguage() });
     onDone(t("המייל מחובר"), t("אם תשכחו את הסיסמה, נשלח אליו קוד."));
   });
   const remove = run(async () => {
-    await ask(address, "/v1/email", { token, body: { remove: true, password, lang: getLanguage() } });
+    await removeEmail(token, { password, lang: getLanguage() });
     onDone(t("המייל הוסר"));
   });
   return (
@@ -213,65 +214,11 @@ function EmailPage({ address, token, sent, has, onDone, onCancel }) {
   );
 }
 
-/** For the store's owner: the mailbox that the store's letters go out from. */
-function MailboxPage({ address, token, onCancel }) {
-  const [mail, setMail] = useState(null);
-  const [box, setBox] = useState({ host: "", port: "465", user: "", pass: "" });
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(null);
-  const [error, setError] = useState(null);
-  useEffect(() => {
-    ask(address, "/v1/admin", { token }).then(
-      (r) => setMail(r.mail || { can: false }),
-      (e) => setError(e.message),
-    );
-  }, []);
-  const save = async (key, body) => {
-    setBusy(key);
-    setError(null);
-    try {
-      const r = await ask(address, "/v1/admin/mail", { token, seconds: 60, body: { password, ...body } });
-      setMail(r.mail);
-      setBox((b) => ({ ...b, pass: "" }));
-      setPassword("");
-      Alert.alert(r.mail.on ? t("התיבה מחוברת") : t("התיבה נותקה"), r.mail.on ? t("החנות נכנסה אליה. מעכשיו אפשר לחבר מייל לחשבון.") : undefined);
-    } catch (e) {
-      setError(e.message);
-    }
-    setBusy(null);
-  };
-  const field = (key) => ({ value: box[key], onChangeText: (v) => setBox((b) => ({ ...b, [key]: v })), testID: `store-box-${key}` });
-  return (
-    <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" testID="store-mailbox">
-      <Text style={styles.big}>{t("שליחת מיילים מהחנות")}</Text>
-      {mail?.can === false ? <Text style={styles.text}>{t("בשרת הזה אין עדיין שירות לשליחת מייל.")}</Text> : null}
-      {mail?.can ? (
-        <>
-          <Text style={styles.text}>{mail.on ? t("המיילים יוצאים מ-{0}.", mail.from) : t("התיבה שממנה יוצאים הקודים לשחזור סיסמה. הסיסמה שלה נשמרת רק בשירות המייל שבשרת, ואי אפשר לקרוא אותה בחזרה.")}</Text>
-          <Field label={t("שרת המייל היוצא (SMTP)")} ltr autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="smtp.example.com" {...field("host")} />
-          <Field label={t("פורט")} hint={t("465, או 587")} ltr keyboardType="number-pad" maxLength={3} {...field("port")} />
-          <Field label={t("כתובת התיבה")} {...MAIL} textContentType="none" autoComplete="off" {...field("user")} />
-          <Field label={t("הסיסמה של התיבה")} {...PASSWORD} textContentType="oneTimeCode" autoComplete="off" {...field("pass")} />
-          <Field label={t("הסיסמה שלך בחנות")} {...PASSWORD} textContentType="password" value={password} onChangeText={setPassword} testID="store-password" />
-          {error ? <Text style={styles.error} testID="store-error">{error}</Text> : null}
-          <Button label={t("בדיקה ושמירה")} busy={busy === "save"} onPress={password && box.host && box.user && box.pass && !busy ? () => save("save", { box: { ...box, port: Number(box.port) || 0 } }) : undefined} testID="store-box-save" />
-          {mail.on ? <Button quiet danger label={t("ניתוק התיבה")} busy={busy === "off"} onPress={password && !busy ? () => save("off", {}) : undefined} testID="store-box-off" /> : null}
-        </>
-      ) : error ? (
-        <Text style={styles.error}>{error}</Text>
-      ) : mail ? null : (
-        <ActivityIndicator color={T.accent} />
-      )}
-      <Button quiet label={t("חזרה")} onPress={onCancel} testID="store-box-back" />
-    </ScrollView>
-  );
-}
-
 /**
  * Uploading an app, or a new version of one that is already in the store.
  * picked: what stayed out of the file it came from, when it isn't one of Bayit's apps ("" when nothing did).
  */
-function Upload({ app, entry, picked, address, session, onKeep, onDone, onCancel, onSignedOut }) {
+function Upload({ app, entry, picked, session, onKeep, onDone, onCancel, onSignedOut }) {
   const [about, setAbout] = useState(entry?.about || "");
   const [guide, setGuide] = useState(entry?.guide || "");
   const [notes, setNotes] = useState("");
@@ -314,7 +261,7 @@ function Upload({ app, entry, picked, address, session, onKeep, onDone, onCancel
     setBusy(true);
     setError(null);
     try {
-      const r = await ask(address, entry ? `/v1/apps/${entry.id}/versions` : "/v1/apps", { token: session.token, seconds: 90, body: { about: about.replace(/\s+/g, " ").trim(), guide, notes, file: packed.file } });
+      const r = await uploadApp(entry?.id || null, session.token, { about: about.replace(/\s+/g, " ").trim(), guide, notes, file: packed.file });
       onDone(r, whole);
     } catch (e) {
       if (e.code === "sign_in") return onSignedOut();
@@ -420,10 +367,10 @@ const stateOf = (a) => {
   return t("בחנות, גרסה {0}", String(a.version));
 };
 
-export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
+export function Mine({ session, onSession, apps, onSaveApp, onOpen }) {
   const [me, setMe] = useState(null);
   const [error, setError] = useState(null);
-  const [page, setPage] = useState(null); // { code, email } | { email } | { mailbox } | { pick, entry, from } | { upload, entry, picked } | { kind } | { manage }
+  const [page, setPage] = useState(null); // { code, email } | { email } | { pick, entry, from } | { upload, entry, picked } | { kind } | { manage }
   const [again, setAgain] = useState(0);
   const token = session?.token;
 
@@ -431,7 +378,7 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
     if (!token) return setMe(null);
     let live = true;
     setError(null);
-    ask(address, "/v1/me", { token })
+    myAccount(token)
       .then((r) => live && setMe(r))
       .catch((e) => {
         if (!live) return;
@@ -441,13 +388,12 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
     return () => {
       live = false;
     };
-  }, [address, token, again]);
+  }, [token, again]);
 
   if (page?.code) return <RecoveryCode code={page.code} onDone={() => setPage(page.email ? { email: page.email } : null)} />;
   if (!session)
     return (
       <SignIn
-        address={address}
         onDone={async (r) => {
           await onSession(r);
           setPage(r.recovery ? { code: r.recovery, email: r.email } : null);
@@ -457,7 +403,6 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
   if (page?.email)
     return (
       <EmailPage
-        address={address}
         token={token}
         sent={page.email === true ? null : page.email}
         has={me?.email}
@@ -469,17 +414,6 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
         }}
       />
     );
-  if (page?.mailbox)
-    return (
-      <MailboxPage
-        address={address}
-        token={token}
-        onCancel={() => {
-          setPage(null);
-          setAgain((n) => n + 1);
-        }}
-      />
-    );
   if (page?.upload)
     return (
       <Upload
@@ -487,7 +421,6 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
         entry={page.entry}
         picked={page.picked}
         onKeep={onSaveApp}
-        address={address}
         session={session}
         onCancel={() => setPage(null)}
         onSignedOut={() => onSession(null)}
@@ -545,8 +478,7 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
         kind={page.kind}
         onCancel={() => setPage(null)}
         onRun={async ({ password, next }) => {
-          const path = { password: "/v1/password", recovery: "/v1/recovery", remove: "/v1/delete-account" }[page.kind];
-          const r = await ask(address, path, { token, body: { password, next, lang: getLanguage() } });
+          const r = await changeAccount(token, page.kind, { password, next, lang: getLanguage() });
           if (page.kind === "remove") {
             await onSession(null);
             setPage(null);
@@ -563,7 +495,7 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
     const remove = () =>
       sure(t("להסיר את {0} מהחנות?", a.name), t("העמוד, הספירות והגרסאות יימחקו. האפליקציה נשארת אצלך, ואצל מי שכבר הוסיף אותה."), t("הסרה"), async () => {
         try {
-          await ask(address, `/v1/apps/${a.id}/remove`, { token, body: {} });
+          await takeDown(a.id, token);
           if (local) {
             const { store, ...rest } = local;
             onSaveApp(rest);
@@ -622,19 +554,18 @@ export function Mine({ address, session, onSession, apps, onSaveApp, onOpen }) {
       <Text style={styles.group}>{t("החשבון")}</Text>
       <View style={styles.card}>
         {me && (me.mail || me.email) ? <Row icon="mail-outline" label={t("מייל לשחזור")} sub={me.email || t("לא מחובר. בלעדיו רק קוד השחזור פותח את החשבון.")} onPress={() => setPage({ email: true })} testID="store-email-row" /> : null}
-        {me?.owner ? <Row icon="send-outline" label={t("שליחת מיילים מהחנות")} sub={me.mail ? t("פועלת") : t("עוד לא מחוברת תיבה")} onPress={() => setPage({ mailbox: true })} testID="store-mailbox-row" /> : null}
         <Row icon="key-outline" label={t("החלפת סיסמה")} onPress={() => setPage({ kind: "password" })} testID="store-change-password" />
         <Row icon="document-lock-outline" label={t("קוד שחזור חדש")} onPress={() => setPage({ kind: "recovery" })} testID="store-new-code" />
-        <Row icon="log-out-outline" label={t("התנתקות בטלפון הזה")} onPress={() => { ask(address, "/v1/logout", { token, body: {} }).catch(() => {}); onSession(null); }} testID="store-out" />
+        <Row icon="log-out-outline" label={t("התנתקות בטלפון הזה")} onPress={() => { signOut(token).catch(() => {}); onSession(null); }} testID="store-out" />
         <Row icon="phone-portrait-outline" label={t("התנתקות בכל הטלפונים")} onPress={() => sure(t("להתנתק בכל הטלפונים?"), "", t("התנתקות"), async () => {
           try {
-            await ask(address, "/v1/logout", { token, body: { everywhere: true } });
+            await signOut(token, true);
             onSession(null);
           } catch (e) {
             Alert.alert(t("שגיאה"), e.message);
           }
         })} />
-        {me?.owner ? null : <Row icon="trash-outline" color={T.red} label={t("מחיקת החשבון")} onPress={() => setPage({ kind: "remove" })} last testID="store-remove-account" />}
+        <Row icon="trash-outline" color={T.red} label={t("מחיקת החשבון")} onPress={() => setPage({ kind: "remove" })} last testID="store-remove-account" />
       </View>
     </ScrollView>
   );

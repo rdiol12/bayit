@@ -25,7 +25,8 @@ import { bytesOfFile, toFile } from "../jobs/download.js";
 import { appsHost, jobs, needRoom } from "../jobs/jobs.js";
 import { inPieces, Offline, spread, stopsAll } from "../jobs/pace.js";
 import { telling } from "./bringUpdate.js";
-import { ask, loadSession, StoreError } from "../store/client.js";
+import { bayitFile, loadSession, newestBayit } from "../store/api.js";
+import { StoreError } from "../store/errors.js";
 import { appName, getLanguage, t } from "../../shared/i18n";
 import { bytesToBase64, dropFile, readProjectZipSteps } from "./files.js";
 import { hashOf, nativePrint } from "./core.js";
@@ -112,15 +113,15 @@ export async function knownUpdate() {
  * Asks the server. Returns { update } (null = nothing newer), or
  * { signedOut: true }. `quiet`: the check בית makes by itself, once a day.
  */
-export async function checkForUpdate(address, { quiet } = {}) {
-  if (!hasUpdates() || !address) return { update: null };
+export async function checkForUpdate({ quiet } = {}) {
+  if (!hasUpdates()) return { update: null };
   const s = await saved();
   if (quiet && s?.at && Math.abs(Date.now() - s.at) < EVERY) return { update: await knownUpdate() };
-  const session = await loadSession(address);
+  const session = await loadSession();
   if (!session) return { update: null, signedOut: true };
   let answer;
   try {
-    answer = await ask(address, "/v1/bayit/latest", { token: session.token });
+    answer = await newestBayit(session.token);
   } catch (e) {
     if (e instanceof StoreError && e.code === "sign_in") return { update: null, signedOut: true };
     // A store that gives no updates.
@@ -139,11 +140,11 @@ export async function checkForUpdate(address, { quiet } = {}) {
 
 export const signInText = () => t("צריך להתחבר לחנות כדי לקבל את העדכון.");
 /** Brings the package and checks it: { path: text }. Nothing of בית changes here. */
-async function bring(address, update, ctx) {
-  const session = await loadSession(address);
+async function bring(update, ctx) {
+  const session = await loadSession();
   const signIn = () => new UpdateError("sign_in", signInText());
   if (!session) throw signIn();
-  const url = `https://${address}/v1/bayit/package?version=${encodeURIComponent(update.version)}`;
+  const { url, headers } = bayitFile(update.version, session.token);
   // More than what was signed is not the update, so the rest isn't waited for.
   const much = new AbortController();
   const stop = () => much.abort();
@@ -153,7 +154,7 @@ async function bring(address, update, ctx) {
   try {
     const r = await toFile(url, {
       signal: much.signal,
-      headers: { Authorization: `Bearer ${session.token}` },
+      headers,
       onBytes: (done) => (done > update.size ? stop() : ctx.progress(done, update.size, "bytes")),
       keep: false,
     });
@@ -210,7 +211,7 @@ export const readyUpdate = (version) => (ready && ready.version === version && r
 
 export const updateKey = (version) => `bayit-update:${version}`;
 /** Everything up to the change itself, as a job. When it is done, readyUpdate() has the plan. */
-export function bringRelease(address, update, problemText) {
+export function bringRelease(update, problemText) {
   return jobs.add({
     key: updateKey(update.version),
     title: t("{0}, גרסה {1}", appName(), update.version),
@@ -220,7 +221,7 @@ export function bringRelease(address, update, problemText) {
       ready = null;
       await needRoom();
       ctx.stage("מוריד את העדכון");
-      const files = await bring(address, update, ctx);
+      const files = await bring(update, ctx);
       await spread(ownSourcesSteps(), ctx.pace);
       const have = readEdits();
       const changes = changesNow();

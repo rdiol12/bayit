@@ -199,7 +199,7 @@ People upload apps they built in Bayit, and others find them, read their code an
 - Favorites stay on the phone.
 - **Games on two phones:** an app can open a room for 2 to 8 players, who join with a six-letter code. How an app does it: [Playing from two phones](docs/apps.md#playing-from-two-phones).
 
-Bayit connects to one store only, and its address can't be changed in the app. The store's server is not part of this project.
+Bayit connects to one store only, and its address can't be changed in the app. The part that talks to the store comes ready-made and isn't opened in the code editor; everything else in Bayit is.
 
 ## Change Bayit from inside Bayit
 

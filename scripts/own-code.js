@@ -130,8 +130,13 @@ function collect() {
     }
   }
   const bulky = {};
+  const closed = {};
   const base = {};
   for (const [p, text] of Object.entries(files)) {
+    if (core.isClosed(p)) {
+      closed[p] = core.hashOf(text);
+      continue;
+    }
     const parts = BULKY[p] ? splitBulky(text, BULKY[p]) : null;
     if (parts) bulky[p] = { print: core.hashOf(text), head: parts.head, name: parts.name };
     else base[p] = text;
@@ -145,8 +150,8 @@ function collect() {
   // Numbers belong to one build, so the stamp does too: the same sources
   // built again get another one.
   const app = JSON.parse(readText("app.json")).expo;
-  const stamp = core.hashOf(JSON.stringify([base, bulky, native, readText(`${OWN}/loader.js`), app.ios.buildNumber, app.android.versionCode, process.env.GITHUB_RUN_ID || ""]));
-  return { files: Object.keys(inBundle).sort(), packages: Object.keys(packages).sort(), wrapped: Object.keys(packages).filter((n) => packages[n]).sort(), base, bulky, native, stamp, problems };
+  const stamp = core.hashOf(JSON.stringify([base, bulky, closed, native, readText(`${OWN}/loader.js`), app.ios.buildNumber, app.android.versionCode, process.env.GITHUB_RUN_ID || ""]));
+  return { files: Object.keys(inBundle).sort(), packages: Object.keys(packages).sort(), wrapped: Object.keys(packages).filter((n) => packages[n]).sort(), base, bulky, closed, native, stamp, problems };
 }
 
 /** The text of the three generated files. */
@@ -172,6 +177,8 @@ ${c.packages.map((n) => row(n, target(n))).join("\n")}
 ${[...c.files.map(rel), ...c.packages.map(target)].map((p) => `    require(${JSON.stringify(p)}),`).join("\n")}
   ],
   bulky: ${JSON.stringify(c.bulky)},
+  // Files that come ready-made: only their fingerprint is kept (CLOSED in core.js).
+  closed: ${JSON.stringify(c.closed)},
   native: ${JSON.stringify(c.native)},
 };
 `,

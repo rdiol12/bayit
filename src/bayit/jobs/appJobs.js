@@ -9,7 +9,7 @@ import { addNpm, addPython, installNeeded, installOffer, neededBy } from "../eng
 import { stagedPackages } from "../engine/appPackages.js";
 import { holdAppFolder } from "../engine/miniAppFiles.js";
 import { isKnownBlockType } from "../engine/registry.js";
-import { ask, loadSession, saveSession } from "../store/client.js";
+import { appFile, appWasAdded, loadSession, saveSession } from "../store/api.js";
 import { addedSteps, appFromStoreSteps, printSteps, updatedSteps } from "../store/pack.js";
 import { jobFetch } from "./download.js";
 import { appsHost, jobs, keepFiles, needRoom } from "./jobs.js";
@@ -51,17 +51,16 @@ async function install(tool, fn) {
   }
 }
 
-async function storeFile(ctx, { address, id, version }) {
+async function storeFile(ctx, { id, version }) {
   if (read && read.id === id && read.version === version) return read.text;
   ctx.stage("מוריד את האפליקציה");
-  const session = await loadSession(address);
+  const session = await loadSession();
   if (!session) throw new Error(t("צריך להתחבר לחנות."));
-  const r = await ask(address, `/v1/apps/${id}/file?version=${version}`, { token: session.token, seconds: 120, signal: ctx.signal, onBytes: (done, total) => ctx.progress(done, total, "bytes") }).catch((e) => {
+  return appFile(id, version, session.token, { seconds: 120, signal: ctx.signal, onBytes: (done, total) => ctx.progress(done, total, "bytes") }).catch((e) => {
     // The sign-in ended: the store asks for it again.
     if (e.code === "sign_in") saveSession(null).catch(() => {});
     throw e;
   });
-  return r.file;
 }
 /** The app with its packages ready beside it: { app, note, packs }. */
 async function withPackages(ctx, app) {
@@ -79,7 +78,7 @@ async function withPackages(ctx, app) {
 jobs.handle("store.add", {
   again: true, // the files are written first and the app changes last
   async run(ctx) {
-    const { address, id, version, by } = ctx.args;
+    const { id, version, by } = ctx.args;
     const text = await storeFile(ctx, ctx.args);
     await needRoom();
     ctx.stage("בודק את האפליקציה");
@@ -97,7 +96,7 @@ jobs.handle("store.add", {
       letGo();
     }
     read = null;
-    loadSession(address).then((s) => s && ask(address, `/v1/apps/${id}/added`, { token: s.token, body: {} })).catch(() => {});
+    loadSession().then((s) => s && appWasAdded(id, s.token)).catch(() => {});
     return { note: ready.note, warn: !!ready.note, appId: next.id, value: next };
   },
 });
@@ -196,11 +195,11 @@ export const said = (r) =>
 const look = ({ name, emoji, color }) => ({ title: name, emoji, color });
 
 /** Adds an app from the store. info: what its page shows. */
-export const addFromStore = (address, info) =>
-  jobs.add({ key: storeKey(info.id), kind: "store.add", what: "add", ...look(info), args: { address, id: info.id, version: info.version || info.versions[0].n, by: info.by } });
+export const addFromStore = (info) =>
+  jobs.add({ key: storeKey(info.id), kind: "store.add", what: "add", ...look(info), args: { id: info.id, version: info.version || info.versions[0].n, by: info.by } });
 /** Updates one. local: the one that is here. */
-export const updateFromStore = async (address, { id, version, local }) =>
-  jobs.add({ key: appKey(local.id), kind: "store.update", what: "update", ...look(local), args: { address, id, version, appId: local.id, print: await inPieces(printSteps(local)) } });
+export const updateFromStore = async ({ id, version, local }) =>
+  jobs.add({ key: appKey(local.id), kind: "store.update", what: "update", ...look(local), args: { id, version, appId: local.id, print: await inPieces(printSteps(local)) } });
 /** Packages for an app. */
 export const installPackages = (app, args) =>
   jobs.add({ key: appKey(app.id), kind: "packages", what: "packages", ...look(app), args: { ...args, appId: app.id }, live: { app } });

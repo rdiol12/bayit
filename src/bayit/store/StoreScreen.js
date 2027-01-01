@@ -21,8 +21,8 @@ import { useJob } from "../jobs/jobs.js";
 import { addFromStore, appKey, rememberStoreFile, storeKey, updateFromStore } from "../jobs/appJobs.js";
 import { JobLine, JobsButton, JobsList, JobsStrip } from "../jobs/JobsScreen.js";
 import { appFromStoreSteps, changedSteps, reachSteps } from "./pack.js";
-import { ask, loadSession, saveSession } from "./client.js";
-import { storeSettings, storeWebLink } from "./link.js";
+import { appFile, appPage, findApps, likeApp, loadSession, reportApp, saveSession, versionsNow, webLink } from "./api.js";
+import { storeSettings } from "./link.js";
 import { Button, Counts, Header, Row, styles, Tile } from "./parts.js";
 import { Mine } from "./StoreAccount.js";
 
@@ -120,7 +120,7 @@ function UpdateRow({ update, onPress, last }) {
 }
 
 /** The list, with a search that follows the typing. */
-function Browse({ address, installed, updates, onOpen, onUpdate }) {
+function Browse({ installed, updates, onOpen, onUpdate }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("new");
   const [state, setState] = useState({ apps: [], more: false, loading: true, error: null });
@@ -131,14 +131,14 @@ function Browse({ address, installed, updates, onOpen, onUpdate }) {
       const turn = ++last.current;
       setState((s) => ({ ...s, loading: true, error: null }));
       try {
-        const r = await ask(address, `/v1/apps?q=${encodeURIComponent(query.trim())}&sort=${sort}&from=${from}`);
+        const r = await findApps({ text: query.trim(), sort, from });
         // An answer to what was typed before is dropped.
         if (turn === last.current) setState((s) => ({ apps: from ? [...s.apps, ...r.apps.filter((a) => !s.apps.some((b) => b.id === a.id))] : r.apps, more: r.more, loading: false, error: null }));
       } catch (e) {
         if (turn === last.current) setState((s) => ({ ...s, loading: false, error: e.message }));
       }
     },
-    [address, query, sort],
+    [query, sort],
   );
   useEffect(() => {
     const timer = setTimeout(load, query ? 180 : 0);
@@ -193,7 +193,7 @@ function Browse({ address, installed, updates, onOpen, onUpdate }) {
 }
 
 /** One app: what it is, how to use it, what its code reaches, and the code. */
-function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onUpdate, onOpenApp, onCode, onSignIn, onSignedOut }) {
+function AppPage({ id, session, local, favorite, onFavorite, onAdd, onUpdate, onOpenApp, onCode, onSignIn, onSignedOut }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState(null);
   const [text, setText] = useState(null); // the app's file, once signed in
@@ -206,15 +206,15 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
     setError(null);
     (async () => {
       try {
-        const a = await ask(address, `/v1/apps/${id}`, { token });
+        const a = await appPage(id, token);
         if (!live) return;
         setInfo(a);
         if (!token) return;
         // Its maker can open it before it was approved.
-        const f = await ask(address, `/v1/apps/${id}/file?version=${a.version || a.versions[0]?.n || 1}`, { token, seconds: 60 });
+        const file = await appFile(id, a.version || a.versions[0]?.n || 1, token);
         if (!live) return;
-        rememberStoreFile(id, a.version || a.versions[0]?.n || 1, f.file); // so that adding it doesn't bring it again
-        setText(f.file);
+        rememberStoreFile(id, a.version || a.versions[0]?.n || 1, file); // so that adding it doesn't bring it again
+        setText(file);
       } catch (e) {
         if (!live) return;
         if (e.code === "sign_in") onSignedOut();
@@ -224,7 +224,7 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
     return () => {
       live = false;
     };
-  }, [id, address, token]);
+  }, [id, token]);
 
   // A big app is read in pieces, so the page stays alive.
   const [read, setRead] = useState(null);
@@ -261,12 +261,12 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
   };
   const like = () =>
     work("like", async () => {
-      const r = await ask(address, `/v1/apps/${id}/like`, { token, body: { on: !info.liked } });
+      const r = await likeApp(id, token, !info.liked);
       setInfo((a) => ({ ...a, ...r }));
     });
   const report = (reason) =>
     work("report", async () => {
-      await ask(address, `/v1/apps/${id}/report`, { token, body: { reason, note: "" } });
+      await reportApp(id, token, reason);
       setReporting(false);
       Alert.alert(t("הדיווח נשלח"));
     });
@@ -315,7 +315,7 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
       <View style={[styles.line, { justifyContent: "space-between" }]}>
         {token && !mine && info.version ? <Button quiet style={{ flex: 1 }} icon={info.liked ? "heart" : "heart-outline"} label={info.liked ? t("אהבתי") : t("לייק")} busy={busy === "like"} onPress={like} testID="store-like" /> : null}
         <Button quiet style={{ flex: 1 }} icon={favorite ? "star" : "star-outline"} label={favorite ? t("במועדפים") : t("למועדפים")} onPress={() => onFavorite(info)} testID="store-favorite" />
-        <Button quiet style={{ flex: 1 }} icon="share-outline" label={t("שיתוף")} onPress={() => Share.share({ message: storeWebLink(address, id) }).catch(() => {})} testID="store-share" />
+        <Button quiet style={{ flex: 1 }} icon="share-outline" label={t("שיתוף")} onPress={() => Share.share({ message: webLink(id) }).catch(() => {})} testID="store-share" />
       </View>
 
       {info.guide ? (
@@ -389,7 +389,7 @@ const linesOf = (code) => {
 };
 
 export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAppId, startTab, onLinkOpened, onChangeStore, onSaveApp, onOpenApp }) {
-  const { address, favorites } = storeSettings(fullConfig);
+  const { favorites } = storeSettings(fullConfig);
   const [session, setSession] = useState(undefined); // undefined while it is read
   const [tab, setTab] = useState("browse");
   const [stack, setStack] = useState([]); // pages over the tab: { app } | { file }
@@ -403,11 +403,11 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
     if (!visible) return undefined;
     let live = true;
     setSession(undefined);
-    loadSession(address).then((s) => live && setSession(s));
+    loadSession().then((s) => live && setSession(s));
     return () => {
       live = false;
     };
-  }, [visible, address]);
+  }, [visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -417,7 +417,7 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
       setStack([{ app: linkAppId }]);
       onLinkOpened?.();
     } else if (startTab) setTab(startTab);
-  }, [visible, linkAppId, address]);
+  }, [visible, linkAppId]);
 
   // Newer versions of the apps that came from here: asked only while the store is open.
   const fromStore = apps.filter((a) => a.store?.id && !a.store.mine).map((a) => `${a.store.id}:${a.store.version}`).join();
@@ -426,20 +426,20 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
     const mine = apps.filter((a) => a.store?.id && !a.store.mine);
     if (!mine.length) return setUpdates([]);
     let live = true;
-    ask(address, "/v1/updates", { body: { ids: [...new Set(mine.map((a) => a.store.id))] } })
-      .then((r) => {
+    versionsNow([...new Set(mine.map((a) => a.store.id))])
+      .then((list) => {
         if (!live) return;
-        const now = new Map(r.apps.map((a) => [a.id, a]));
+        const now = new Map(list.map((a) => [a.id, a]));
         setUpdates(mine.filter((a) => (now.get(a.store.id)?.version || 0) > a.store.version).map((a) => ({ id: a.store.id, version: now.get(a.store.id).version, local: a })));
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [visible, address, fromStore, tab]); // asked again when the user moves between the tabs
+  }, [visible, fromStore, tab]); // asked again when the user moves between the tabs
 
   const signIn = async (next) => {
-    const s = next ? { address, name: next.name, token: next.token } : null;
+    const s = next ? { name: next.name, token: next.token } : null;
     await saveSession(s).catch((e) => Alert.alert(t("ההתחברות לא נשמרה בטלפון"), String(e?.message || e)));
     setSession(s);
   };
@@ -448,10 +448,10 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
     setTab("mine");
     setStack([]);
   };
-  const add = (info) => (session ? addFromStore(address, info) : signInFirst());
+  const add = (info) => (session ? addFromStore(info) : signInFirst());
   const update = async ({ id, version, local }) => {
     if (!session) return signInFirst();
-    const go = () => updateFromStore(address, { id, version, local });
+    const go = () => updateFromStore({ id, version, local });
     if (!(await inPieces(changedSteps(local)))) return go();
     return Alert.alert(t("לעדכן את {0}?", local.name), t("שיניתם את הקוד שלה בטלפון, והעדכון יחליף אותו."), [
       { text: t("ביטול"), style: "cancel" },
@@ -486,7 +486,6 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
         <AppPage
           key={top.app}
           id={top.app}
-          address={address}
           session={session}
           local={localOf(top.app)}
           favorite={isFavorite(top.app)}
@@ -512,8 +511,8 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
         />
       );
     if (tab === "mine")
-      return <Mine address={address} session={session} onSession={signIn} apps={apps} onSaveApp={onSaveApp} onOpen={(id) => push({ app: id })} />;
-    return <Browse address={address} installed={localOf} updates={waiting} onOpen={(id) => push({ app: id })} onUpdate={update} />;
+      return <Mine session={session} onSession={signIn} apps={apps} onSaveApp={onSaveApp} onOpen={(id) => push({ app: id })} />;
+    return <Browse installed={localOf} updates={waiting} onOpen={(id) => push({ app: id })} onUpdate={update} />;
   };
 
   const title = top?.file ? top.file.name : top?.jobs ? t("הורדות ועדכונים") : top?.app ? "" : t("חנות האפליקציות");

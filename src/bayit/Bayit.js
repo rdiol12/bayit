@@ -1075,11 +1075,11 @@ export default function App() {
   // The store of apps: only when it is turned on in the settings (store/link.js).
   const [storeOpen, setStoreOpen] = useState(null); // { appId? } while it is open
   const changeStore = (patch) => updateFullConfig((c) => ({ ...c, store: { ...(c.store || {}), ...patch } }));
-  const { on: storeOn, address: storeAddress, updates: askForUpdates } = storeSettings(fullConfig);
+  const { on: storeOn, updates: askForUpdates } = storeSettings(fullConfig);
   // A new version of בית itself, from the store's server (own/updates.js).
   const [updateOpen, setUpdateOpen] = useState(false);
-  const bayitUpdate = useUpdates({ on: askForUpdates, address: storeAddress, ready: settingsLoaded && onboardingDone === true });
-  useEffect(() => connectRooms({ on: storeOn, address: storeAddress, openStore: () => setStoreOpen({ tab: "mine" }) }), [storeOn, storeAddress]);
+  const bayitUpdate = useUpdates({ on: askForUpdates, ready: settingsLoaded && onboardingDone === true });
+  useEffect(() => connectRooms({ on: storeOn, openStore: () => setStoreOpen({ tab: "mine" }) }), [storeOn]);
   const openStoreApp = (appId, room) => {
     if (storeSettings(fullConfigRef.current).on) {
       // An invitation to a game: straight into the app when it is here.
@@ -1094,7 +1094,7 @@ export default function App() {
   };
   // A scanned code that leads to an app in the store.
   const storeLink = (text) => {
-    const id = storeAppFromLink(text, storeSettings(fullConfigRef.current).address);
+    const id = storeAppFromLink(text);
     return id && (() => {
       setMiniManager(null);
       // The scanner's sheets go down before the store comes up.
@@ -1653,7 +1653,6 @@ export default function App() {
             <UpdateScreen
               visible={updateOpen}
               storeOn={storeOn}
-              address={storeAddress}
               update={bayitUpdate.update}
               onCheck={() => bayitUpdate.check()}
               onOpenStore={() => {

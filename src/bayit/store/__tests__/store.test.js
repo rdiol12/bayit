@@ -1,25 +1,26 @@
 jest.mock("react-native", () => ({ Appearance: { setColorScheme() {}, getColorScheme: () => "light" }, Platform: { OS: "ios" } }), { virtual: true });
 const mockVault = {};
 jest.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6, getItemAsync: async (k) => mockVault[k] ?? null, setItemAsync: async (k, v) => { mockVault[k] = v; }, deleteItemAsync: async (k) => { delete mockVault[k]; } }), { virtual: true });
-import { STORE_ADDRESS, storeAppFromLink, storeAppLink, storeSettings, storeWebLink } from "../link.js";
+import { storeAppFromLink, storeAppLink, storeRoomFromLink, storeSettings } from "../link.js";
 import { addedApp, appFromStore, packApp, printOf, reachOf, secretsIn, updatedApp } from "../pack.js";
-import { ask, loadSession, saveSession } from "../client.js";
+import { loadSession, myAccount, saveSession, uploadApp, webLink } from "../api.js";
 import { appsFromFiles, createMiniApp, setModule } from "../../engine/miniApps.js";
 
 const known = () => true;
 const reactApp = (code, extra = {}) => ({ ...createMiniApp({ name: "Water", emoji: "💧", now: 1000, react: code }), ...extra });
 
-describe("address and links", () => {
-  test("one address, and nothing that was saved or opened changes it", () => {
-    expect(STORE_ADDRESS).toMatch(/^([a-z0-9-]+\.)+[a-z]{2,24}$/);
-    for (const address of [undefined, "", "other.example.com", "https://other.example.com", null, 5, {}]) expect(storeSettings({ store: { on: true, address } }).address).toBe(STORE_ADDRESS);
+describe("settings and links", () => {
+  test("no setting names another store", () => {
+    for (const address of [undefined, "", "other.example.com", "https://other.example.com", null, 5, {}]) expect(storeSettings({ store: { on: true, address } })).toEqual({ on: true, updates: true, favorites: [] });
   });
   test("a link opens an app of this store only", () => {
     const id = "abcdefg234";
+    const web = webLink(id);
+    const host = web.split("/")[2];
     expect(storeAppFromLink(storeAppLink(id))).toBe(id);
-    expect(storeAppFromLink(storeWebLink("s.example.com", id), "s.example.com")).toBe(id);
-    for (const bad of [storeWebLink("evil.example.com", id), "https://s.example.com.evil.com/a/" + id, "https://s.example.com@evil.com/a/" + id, "https://s.example.com/a/../x", "salarypro://store?app=../../x", "salarypro://app?id=" + id, "https://s.example.com/store?app=" + id, ""]) expect(storeAppFromLink(bad, "s.example.com")).toBe(null);
-    expect(storeAppFromLink(storeWebLink("s.example.com", id))).toBe(null);
+    expect(storeAppFromLink(web)).toBe(id);
+    expect(storeAppFromLink(web.replace(host, host.toUpperCase()))).toBe(id);
+    for (const bad of [`https://evil.example.com/a/${id}`, `https://${host}.evil.com/a/${id}`, `https://${host}@evil.com/a/${id}`, `http://${host}/a/${id}`, `https://${host}/a/../x`, "salarypro://store?app=../../x", `salarypro://app?id=${id}`, `https://${host}/store?app=${id}`, "", null]) expect(storeAppFromLink(bad)).toBe(null);
   });
   test("off until it is turned on", () => {
     expect(storeSettings({}).on).toBe(false);
@@ -27,7 +28,7 @@ describe("address and links", () => {
     // The daily question about a new Bayit never outlives the store's own switch.
     expect(storeSettings({ store: { on: false, updates: true } }).updates).toBe(false);
     expect(storeSettings({ store: { on: true, updates: false } }).updates).toBe(false);
-    expect(storeSettings({ store: { on: true, address: "S.example.com", favorites: [{ id: "abcdefg234" }, { id: "../x" }, null] } })).toEqual({ on: true, updates: true, address: STORE_ADDRESS, favorites: [{ id: "abcdefg234" }] });
+    expect(storeSettings({ store: { on: true, favorites: [{ id: "abcdefg234" }, { id: "../x" }, null] } })).toEqual({ on: true, updates: true, favorites: [{ id: "abcdefg234" }] });
   });
 });
 
@@ -102,61 +103,66 @@ describe("what comes down", () => {
   });
 });
 
+// store/api.js comes ready-made, so what it promises is checked from outside.
 describe("talking to the store", () => {
   const answer = (status, data, url) => ({ ok: status < 400, status, url, text: async () => (typeof data === "string" ? data : JSON.stringify(data)) });
-  afterEach(() => delete global.fetch);
-  test("the sign-in goes only to its own address", async () => {
+  const before = global.fetch;
+  afterEach(() => void (global.fetch = before));
+  test("the sign-in is kept, and goes to one address only", async () => {
     const calls = [];
     global.fetch = async (url, o) => (calls.push([url, o]), answer(200, { ok: 1 }, url));
-    await saveSession({ address: "a.example.com", name: "dana", token: "T" });
-    expect((await loadSession("a.example.com")).token).toBe("T");
-    expect(await loadSession("b.example.com")).toBe(null);
-    await ask("a.example.com", "/v1/me", { token: "T" });
-    expect(calls[0][0]).toBe("https://a.example.com/v1/me");
-    expect(calls[0][1].method).toBe("GET");
+    await saveSession({ name: "dana", token: "T" });
+    expect(await loadSession()).toEqual({ name: "dana", token: "T" });
+    await myAccount("T");
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0].startsWith(webLink("x").slice(0, -3))).toBe(true);
+    expect(calls[0][1]).toMatchObject({ method: "GET", credentials: "omit" });
+    // Kept under the same name as always, so an update signs nobody out; one that belongs elsewhere isn't used.
+    const [key] = Object.keys(mockVault);
+    expect(key).toBe("bayit.store.session");
+    const kept = JSON.parse(mockVault[key]);
+    expect(kept).toEqual({ address: calls[0][0].split("/")[2], name: "dana", token: "T" });
+    mockVault[key] = JSON.stringify({ ...kept, address: "other.example.com" });
+    expect(await loadSession()).toBe(null);
     await saveSession(null);
     expect(mockVault).toEqual({});
   });
-  test("answers that are not from a store, and no answer", async () => {
-    const code = async (f) => { global.fetch = f; return ask("a.example.com", "/v1/me").then(() => "ok", (e) => e.code); };
+  test("answers that are not from the store, and no answer", async () => {
+    const code = async (f) => { global.fetch = f; return myAccount("T").then(() => "ok", (e) => e.code); };
     expect(await code(async () => { throw new Error("net"); })).toBe("offline");
     expect(await code(async (u) => answer(502, "<html>Bad gateway", u))).toBe("offline");
     expect(await code(async (u) => answer(200, "<html>Sign in to the wifi", u))).toBe("not_a_store");
-    expect(await code(async () => answer(200, { ok: 1 }, "https://evil.example.com/v1/me"))).toBe("not_a_store");
+    expect(await code(async () => answer(200, { ok: 1 }, "https://evil.example.com/x"))).toBe("not_a_store");
     expect(await code(async (u) => answer(401, { error: "sign_in" }, u))).toBe("sign_in");
     expect(await code(async (u) => answer(400, { error: "made_up" }, u))).toBe("made_up");
+  });
+  test("an app over the limit is stopped on the phone", async () => {
+    global.fetch = jest.fn(async () => answer(200, {}));
+    await expect(uploadApp(null, "T", { file: "א".repeat(4200000) })).rejects.toMatchObject({ code: "app_too_big" });
+    expect(global.fetch).not.toHaveBeenCalled();
+    await uploadApp(null, "T", { file: "a".repeat(4200000) });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("games on two phones", () => {
   test("a link can carry a room, and nothing else is taken for one", () => {
-    const { storeAppFromLink, storeRoomFromLink } = require("../link.js");
-    const web = "https://store.example.com/a/abcdefghij?room=K7M4QX";
-    expect(storeAppFromLink(web, "store.example.com")).toBe("abcdefghij");
+    const web = webLink("abcdefghij", "K7M4QX");
+    expect(storeAppFromLink(web)).toBe("abcdefghij");
     expect(storeRoomFromLink(web)).toBe("K7M4QX");
     expect(storeAppFromLink("salarypro://store?app=abcdefghij&room=K7M4QX")).toBe("abcdefghij");
     expect(storeRoomFromLink("salarypro://store?app=abcdefghij&room=K7M4QX")).toBe("K7M4QX");
     for (const bad of ["salarypro://store?app=abcdefghij", "salarypro://store?app=abcdefghij&room=k7", "salarypro://store?app=abcdefghij&room=K7M4QX9", null]) expect(storeRoomFromLink(bad)).toBeNull();
-    expect(storeAppFromLink("https://store.example.com/a/abcdefghij?x=1", "store.example.com")).toBeNull();
+    expect(storeAppFromLink(`${webLink("abcdefghij")}?x=1`)).toBeNull();
   });
 
   test("with the store off nothing connects, and the app is told why", async () => {
     const { connectRooms, roomRequest } = require("../rooms.js");
     const before = global.fetch;
     global.fetch = jest.fn();
-    connectRooms({ on: false, address: "store.example.com" });
+    connectRooms({ on: false });
     for (const op of ["create", "join", "next", "send"]) expect((await roomRequest({ op, game: "g", code: "K7M4QX" }, { appId: "a" })).error.code).toBe("store_off");
     expect(global.fetch).not.toHaveBeenCalled();
     global.fetch = before;
   });
-});
-
-test("an app over the limit is stopped on the phone", async () => {
-  const before = global.fetch;
-  global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => "{}" }));
-  await expect(ask("store.example.com", "/v1/apps", { body: { file: "א".repeat(4200000) } })).rejects.toMatchObject({ code: "app_too_big" });
-  expect(global.fetch).not.toHaveBeenCalled();
-  await ask("store.example.com", "/v1/apps", { body: { file: "a".repeat(4200000) } });
-  expect(global.fetch).toHaveBeenCalledTimes(1);
-  global.fetch = before;
 });

@@ -9,7 +9,7 @@
  * The signature is on the manifest's exact text, and the manifest holds the
  * package's hash, so one signature covers both.
  */
-const { carryOver, hashOf, nativeDiff, planSteps } = require("./core.js");
+const { carryOver, hashOf, isClosed, nativeDiff, planSteps } = require("./core.js");
 
 const KIND = "bayit-update";
 const MAX_PACKAGE = 12 * 1024 * 1024;
@@ -70,12 +70,12 @@ const buildParts = (mine, theirs, extras = false) => nativeDiff(mine, theirs).fi
 
 const printAt = (path, { prints = {}, base, bulky = {} }) => (path in prints ? prints[path] : path in bulky ? bulky[path] : path in base ? hashOf(base[path]) : null);
 
-/** The files that the person changed: { path: text }, null for a file they removed or put back to the build's. */
+/** The files that the person changed: { path: text }, null for a file they removed or put back to the build's. The closed part is never theirs. */
 function ownChanges({ files, release, base, bulky }) {
   const from = { prints: release?.prints, base, bulky };
   const mine = {};
-  for (const p of Object.keys(files)) if (hashOf(files[p]) !== printAt(p, from)) mine[p] = files[p];
-  for (const p of Object.keys(release?.prints || {})) if (!(p in files) && printAt(p, { base, bulky }) !== release.prints[p]) mine[p] = base[p] ?? null;
+  for (const p of Object.keys(files)) if (!isClosed(p) && hashOf(files[p]) !== printAt(p, from)) mine[p] = files[p];
+  for (const p of Object.keys(release?.prints || {})) if (!isClosed(p) && !(p in files) && printAt(p, { base, bulky }) !== release.prints[p]) mine[p] = base[p] ?? null;
   return mine;
 }
 
@@ -163,7 +163,7 @@ function planNewBuild({ have, was = {}, base, bulky = {} }) {
   // What the file was, without the person's change, on the build before.
   const prints = have.release?.prints || {};
   const mine = {};
-  for (const p of Object.keys(have.files)) if (!(p in prints) || hashOf(have.files[p]) !== prints[p]) mine[p] = have.files[p];
+  for (const p of Object.keys(have.files)) if (!isClosed(p) && (!(p in prints) || hashOf(have.files[p]) !== prints[p])) mine[p] = have.files[p];
   return carryOver({ edits: mine, was: { ...was, ...prints }, base, bulky });
 }
 

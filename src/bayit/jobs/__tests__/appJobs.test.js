@@ -66,13 +66,24 @@ jest.mock("expo-file-system/legacy", () => ({
   },
 }));
 
+// The store itself (store/api.js comes ready-made): files by app and version.
+jest.mock("../../store/api.js", () => ({
+  loadSession: async () => ({ name: "me", token: "t" }),
+  saveSession: async () => {},
+  appWasAdded: async () => ({ ok: true }),
+  appFile: async (id, version) => {
+    const r = await global.fetch(`https://store.example/${id}/${version}`);
+    if (!r.ok) throw Object.assign(new Error("no app"), { code: "no_app" });
+    return (await r.json()).file;
+  },
+}));
+
 import { createHash } from "crypto";
 import { gzipSync, strToU8 } from "fflate";
 import { createMiniApp, setModule } from "../../engine/miniApps.js";
 import { registerBlock } from "../../engine/registry.js";
 import { loadAppPackages } from "../../engine/appPackages.js";
 import { packApp } from "../../store/pack.js";
-import { saveSession } from "../../store/client.js";
 import { jobs, setJobHost, startJobs } from "../jobs.js";
 import { packApp as packForCode } from "../../engine/appLink.js";
 import { receiveApp, QR_KEY } from "../../engine/editor/receiveApp.js";
@@ -110,14 +121,12 @@ function publish(name, version, files) {
   return url;
 }
 
-const ADDRESS = "store.example";
 const info = (id, version = 1) => ({ id, version, name: `App ${id}`, emoji: "🪴", color: "#123456", by: "dana" });
 /** The store's app in a version whose code uses these packages. */
 function inStore(id, version, code, packages = {}) {
   let app = createMiniApp({ name: `App ${id}`, emoji: "🪴" });
   app = setModule({ ...app, packages }, { name: "Main", lang: "js", code });
-  mockNet.answers[`https://${ADDRESS}/v1/apps/${id}/file?version=${version}`] = { file: JSON.stringify(packApp(app).file) };
-  mockNet.answers[`https://${ADDRESS}/v1/apps/${id}/added`] = { ok: true };
+  mockNet.answers[`https://store.example/${id}/${version}`] = { file: JSON.stringify(packApp(app).file) };
 }
 
 let apps;
@@ -144,7 +153,6 @@ beforeEach(async () => {
     openOwnCode() {},
   });
   rememberStoreFile(null, 0, "");
-  await saveSession({ address: ADDRESS, name: "me", token: "t" });
   global.XMLHttpRequest = undefined;
   global.fetch = async (url) => {
     mockNet.asked.push(url);
@@ -160,8 +168,8 @@ test("an app from the store comes with its packages, and only then is in Bayit",
   inStore("a", 1, 'import left from "left";', { left: "^1.0.0" });
   const stages = new Set();
   const off = jobs.subscribe(() => jobs.get(storeKey("a"))?.stage && stages.add(jobs.get(storeKey("a")).stage[0]));
-  const id = addFromStore(ADDRESS, info("a"));
-  expect(addFromStore(ADDRESS, info("a"))).toBe(id); // pressed twice
+  const id = addFromStore(info("a"));
+  expect(addFromStore(info("a"))).toBe(id); // pressed twice
   const { value } = await jobs.result(id);
   off();
   expect(apps).toHaveLength(1);
@@ -176,7 +184,7 @@ test("a cut in the middle of a package: nothing is added, and the next try bring
   const two = publish("two", "1.0.0", { "index.js": "2" });
   inStore("a", 1, 'import "one"; import "two";', { one: "1.0.0", two: "1.0.0" });
   mockNet.cut = (u) => u === two;
-  addFromStore(ADDRESS, info("a"));
+  addFromStore(info("a"));
   await until(() => jobs.get(storeKey("a"))?.state === "failed");
   expect(apps).toEqual([]);
   expect([...mockDisk.keys()].filter((k) => k.startsWith("file:///docs/"))).toEqual([]);
@@ -193,7 +201,7 @@ test("leaving Bayit in the middle: it waits, and ends by itself on return", asyn
   const url = publish("one", "1.0.0", { "index.js": "1" });
   inStore("a", 1, 'import "one";', { one: "1.0.0" });
   mockNet.cut = (u) => u === url && (mockStates.forEach((fn) => fn("background")), true);
-  addFromStore(ADDRESS, info("a"));
+  addFromStore(info("a"));
   await until(() => jobs.get(storeKey("a"))?.state === "paused");
   expect(apps).toEqual([]);
   mockNet.cut = null;
@@ -206,7 +214,7 @@ test("a stop in the middle of a file: the download is stopped and nothing stays"
   const url = publish("one", "1.0.0", { "index.js": "1" });
   inStore("a", 1, 'import "one";', { one: "1.0.0" });
   mockNet.hold = (u) => u === url;
-  const id = addFromStore(ADDRESS, info("a"));
+  const id = addFromStore(info("a"));
   await until(() => mockNet.asked.includes(url));
   await tick(10);
   expect(jobs.cancel(id)).toBe(true);
@@ -221,7 +229,7 @@ describe("an update", () => {
   const here = async (code = "v1") => {
     publish("one", "1.0.0", { "index.js": "1" });
     inStore("a", 1, `import "one"; // ${code}`, { one: "1.0.0" });
-    await jobs.result(addFromStore(ADDRESS, info("a")));
+    await jobs.result(addFromStore(info("a")));
     apps = apps.map((a) => ({ ...a, permissions: { internet: true, native: true }, badge: 3 }));
     return apps[0];
   };
@@ -229,7 +237,7 @@ describe("an update", () => {
     const local = await here();
     publish("two", "1.0.0", { "index.js": "2" });
     inStore("a", 2, 'import "two"; // v2', { two: "1.0.0" });
-    await jobs.result(await updateFromStore(ADDRESS, { id: "a", version: 2, local }));
+    await jobs.result(await updateFromStore({ id: "a", version: 2, local }));
     expect(jobs.get(appKey(local.id)).state).toBe("done");
     expect(apps).toHaveLength(1);
     expect(apps[0]).toMatchObject({ id: local.id, badge: 3, permissions: { internet: true }, store: { version: 2 } });
@@ -246,7 +254,7 @@ describe("an update", () => {
     publish("two", "1.0.0", { "index.js": "2" });
     inStore("a", 2, 'import "two"; // v2', { two: "1.0.0" });
     harm();
-    await updateFromStore(ADDRESS, { id: "a", version: 2, local });
+    await updateFromStore({ id: "a", version: 2, local });
     await until(() => jobs.get(appKey(local.id)).state === "failed");
     expect(JSON.stringify([apps, filesOf(local.id).map((f) => mockDisk.get(f))])).toBe(before);
     expect(Object.keys(await loadAppPackages(local.id))).toEqual(["one"]);
@@ -258,7 +266,7 @@ describe("an update", () => {
     inStore("a", 2, 'import "two"; // v2', { two: "1.0.0" });
     const free = jest.spyOn(require("expo-file-system/legacy"), "getFreeDiskStorageAsync").mockResolvedValueOnce(1e12);
     mockFree = 10;
-    await updateFromStore(ADDRESS, { id: "a", version: 2, local });
+    await updateFromStore({ id: "a", version: 2, local });
     await until(() => jobs.get(appKey(local.id)).state === "failed");
     free.mockRestore();
     expect(mainOf(apps[0])).toContain("v1");
@@ -273,7 +281,7 @@ describe("an update", () => {
   test("code that was changed meanwhile is not replaced", async () => {
     const local = await here();
     inStore("a", 2, "// v2");
-    const id = await updateFromStore(ADDRESS, { id: "a", version: 2, local });
+    const id = await updateFromStore({ id: "a", version: 2, local });
     apps = apps.map((a) => setModule(a, { name: "Main", lang: "js", code: "// mine" }));
     await until(() => jobs.get(appKey(local.id)).state === "failed");
     expect(mainOf(apps[0])).toBe("// mine");
@@ -288,7 +296,7 @@ test("five apps at once: two at a time, each whole, and packages for one more ap
     publish(`pkg-${n}`, "1.0.0", { "index.js": `module.exports = "${n}"` });
     inStore(n, 1, `import "pkg-${n}";`, { [`pkg-${n}`]: "1.0.0" });
   }
-  ["a", "b", "c", "d", "e"].forEach((n) => addFromStore(ADDRESS, info(n)));
+  ["a", "b", "c", "d", "e"].forEach((n) => addFromStore(info(n)));
   await until(() => jobs.list().every((j) => j.state === "done"));
   off();
   expect(most).toBe(2);
@@ -308,7 +316,7 @@ test("files that wait for a second try go when nothing needs them", async () => 
   const two = publish("two", "1.0.0", { "index.js": "2" });
   inStore("a", 1, 'import "one"; import "two";', { one: "1.0.0", two: "1.0.0" });
   mockNet.cut = (u) => u === two;
-  addFromStore(ADDRESS, info("a"));
+  addFromStore(info("a"));
   await until(() => jobs.get(storeKey("a"))?.state === "failed");
   expect([...mockDisk.keys()].some((k) => k.startsWith("file:///cache/bayit-jobs/"))).toBe(true);
   jobs.clear();
@@ -322,7 +330,7 @@ test("a file that came broken is refused and brought again", async () => {
   inStore("a", 1, 'import "one";', { one: "1.0.0" });
   const good = mockNet.files[url];
   mockNet.files[url] = Buffer.from(tgz({ "package.json": "{}", "index.js": "evil" })).toString("base64");
-  await jobs.result(addFromStore(ADDRESS, info("a")));
+  await jobs.result(addFromStore(info("a")));
   expect(jobs.get(storeKey("a"))).toMatchObject({ state: "done", warn: true });
   expect(Object.keys(await loadAppPackages(apps[0].id))).toEqual([]);
   mockNet.files[url] = good;

@@ -57,7 +57,7 @@ export function bringUpdate({ uri = null, name = "GitHub" } = {}) {
         if (file && !uri) dropFile(file);
       }
       const base = await spread(ownSourcesSteps(), ctx.pace);
-      const plan = await spread(planSteps({ files, base, bulky: bulkyPrints(), edits: readEdits().files, native: nativeParts() }), ctx.pace);
+      const plan = await spread(planSteps({ files, base, bulky: bulkyPrints(), edits: readEdits().files, native: nativeParts(), release: !uri }), ctx.pace);
       if (plan.problem) throw new Error(t("אין בקובץ קוד של בית."));
       let ready = null;
       if (Object.keys(plan.edits).length) {

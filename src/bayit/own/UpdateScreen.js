@@ -31,17 +31,17 @@ const nameOf = (p) => p.split("/").pop();
  * The newest update for the rest of בית: { update, notice, check }.
  *   on: may בית ask the store by itself? (the store and this check are both on)
  */
-export function useUpdates({ on, address, ready }) {
+export function useUpdates({ on, ready }) {
   const [update, setUpdate] = useState(null);
   const check = async (options) => {
-    const r = await checkForUpdate(address, options);
+    const r = await checkForUpdate(options);
     setUpdate(r.update);
     return r;
   };
   useEffect(() => {
     if (!on || !ready || !hasUpdates()) return setUpdate(null);
     let gone = false;
-    const quietly = () => checkForUpdate(address, { quiet: true }).then((r) => !gone && setUpdate(r.update), () => {});
+    const quietly = () => checkForUpdate({ quiet: true }).then((r) => !gone && setUpdate(r.update), () => {});
     knownUpdate().then((u) => !gone && u && setUpdate(u));
     const timer = setTimeout(quietly, AT_LAUNCH_MS);
     const sub = AppState.addEventListener("change", (s) => s === "active" && quietly());
@@ -50,7 +50,7 @@ export function useUpdates({ on, address, ready }) {
       clearTimeout(timer);
       sub.remove();
     };
-  }, [on, address, ready]);
+  }, [on, ready]);
   // No notice about a version that didn't open here, or that the person went back from.
   const notice = update && !update.failedHere && leftVersion() !== update.version ? update : null;
   return { update, notice, check };
@@ -72,7 +72,7 @@ export function tellAboutUpdate(onQuiet) {
 const day = (at) => (at ? new Date(at).toLocaleDateString(locale(), { day: "numeric", month: "long" }) : null);
 const megabytes = (n) => String(Math.max(0.1, Math.round(n / 104857.6) / 10));
 
-export default function UpdateScreen({ visible, onClose, storeOn, address, update, onCheck, onOpenStore }) {
+export default function UpdateScreen({ visible, onClose, storeOn, update, onCheck, onOpenStore }) {
   const [state, setState] = useState(null); // { checking } | { text } while it works
   const [note, setNote] = useState(null); // { text, bad }
   const [signedOut, setSignedOut] = useState(false);
@@ -125,7 +125,7 @@ export default function UpdateScreen({ visible, onClose, storeOn, address, updat
   const plan = visible && update ? readyUpdate(update.version) : null;
   const install = () => {
     const now = readyUpdate(update.version);
-    if (!now) return bringRelease(address, update, problemText);
+    if (!now) return bringRelease(update, problemText);
     const go = async () => {
       installUpdate(update, now);
       await restartBayit();

@@ -15,7 +15,7 @@ import CodeWorkspace from "../engine/editor/CodeWorkspace.js";
 import { exportIndex, importProblems, lineCol, projectSuggestions } from "../engine/editor/codeNav.js";
 import { CODE_COLORS } from "../engine/editor/codeTokens.js";
 import { useScriptHost } from "../engine/scripts/ScriptHost.js";
-import { isModule, isSource, resolveFile, workletIn } from "./core.js";
+import { isHidden, isModule, isSource, resolveFile, workletIn } from "./core.js";
 import {
   cleanFile, compileSteps, dropEdits, editsAfterBuild, forgetFailure, hasPackage, inBuild, installEdits, ownEdits, ownSources, ownSourcesSteps, ownStatus, readEdits,
   restartBayit, runBuiltInCode, runPreviousCode, saveEdits,
@@ -30,6 +30,7 @@ import { JobLine } from "../jobs/JobsScreen.js";
 const SHOWN = 6;
 const list = (names) => names.slice(0, SHOWN).join("\n") + (names.length > SHOWN ? `\n${t("ועוד {0}", names.length - SHOWN)}` : "");
 const isMadeByScript = (p) => /\.generated\.js$/.test(p);
+const canOpen = (p) => isModule(p) && !isMadeByScript(p) && !isHidden(p);
 
 /** What is wrong with a changed file, in words. */
 export function problemText(e) {
@@ -84,7 +85,7 @@ function Editor({ edits, start, onSave, onRun, canRun, onClose, work }) {
   now.current = edits;
   const texts = useMemo(() => {
     const out = {};
-    for (const p of Object.keys({ ...base, ...edits }).sort()) if (isModule(p) && !isMadeByScript(p)) out[p] = edits[p] ?? base[p];
+    for (const p of Object.keys({ ...base, ...edits }).sort()) if (canOpen(p)) out[p] = edits[p] ?? base[p];
     return out;
   }, [edits]);
   const names = Object.keys(texts).length;
@@ -96,7 +97,7 @@ function Editor({ edits, start, onSave, onRun, canRun, onClose, work }) {
   }, [edits, names]);
   const project = {
     read: (p) => texts[p] ?? null,
-    resolve: (from, name) => resolveFile(from, name, (p) => p in texts || p in base || inBuild(p)),
+    resolve: (from, name) => resolveFile(from, name, (p) => p in texts || p in base || p in edits || inBuild(p)),
     hasPackage,
   };
   // What other files give, for suggestions: read once, a little after the editor opened.
@@ -126,7 +127,7 @@ function Editor({ edits, start, onSave, onRun, canRun, onClose, work }) {
     const file = /\.\w+$/.test(name) ? name : `${name}.js`;
     const path = file.startsWith("src/") ? file : `${dir || "src/bayit"}/${file.replace(/^\/+/, "")}`;
     if (!isSource(path) || !isModule(path) || isMadeByScript(path) || path.includes("..")) return { error: t("קובץ חדש של בית הוא קובץ .js בתוך src") };
-    if (path in texts || path in base || inBuild(path)) return { error: t("כבר יש קובץ בשם הזה") };
+    if (path in texts || path in base || isHidden(path) || inBuild(path)) return { error: t("כבר יש קובץ בשם הזה") };
     save({ [path]: "" });
     return { path };
   };
@@ -214,7 +215,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
       const { modules, problems } = await inPieces(compileSteps(files));
       if (problems.length) {
         const first = problems[0];
-        const there = isModule(first.path) && !isMadeByScript(first.path);
+        const there = canOpen(first.path);
         return Alert.alert(t("הקוד לא הופעל"), list(problems.map(problemText)), [
           { text: t("סגירה"), style: "cancel" },
           ...(there ? [{ text: t("לתקן"), onPress: () => showPlace(first.path, first.line ? { line: first.line } : undefined) }] : []),
@@ -388,7 +389,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
                   ? edits.release
                     ? names.length ? t("גרסה {0}, ועליה {1} קבצים ששינית.", edits.release.version, names.length) : t("העדכון הגיע בלי התקנה מחדש.")
                     : t("{0} קבצים שונו מאז הבנייה.", running.count)
-                  : t("כל הקוד של בית פתוח: אפשר לשתף אותו, לטעון גרסה מקובץ ולשנות כל קובץ.")}
+                  : t("הקוד של בית פתוח: אפשר לשתף אותו, לטעון גרסה מקובץ ולשנות כל קובץ. רק החיבור לחנות סגור.")}
             </Text>
           </View>
 
@@ -397,7 +398,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
               <Text style={[styles.big, { color: T.red }]}>{t("הקוד ששונה לא נפתח, ובית חזרה לקוד הקודם")}</Text>
               {failed.error ? <Text style={styles.error} selectable>{`${failed.error.path}: ${failed.error.message}`}</Text> : <Text style={styles.sub}>{t("בית נסגרה לפני המסך הראשון, בלי הודעת שגיאה.")}</Text>}
               <Text style={styles.sub}>{t("השינויים נשמרו, ואפשר לתקן אותם ולהפעיל שוב.")}</Text>
-              {failed.error?.path in ownSources() || failed.error?.path in edits.files ? (
+              {failed.error && canOpen(failed.error.path) && (failed.error.path in ownSources() || failed.error.path in edits.files) ? (
                 <TouchableOpacity onPress={() => (status.stale ? putOnNewBuild() : showPlace(failed.error.path, lineOfError(failed.error)))} testID="own-code-fix">
                   <Text style={styles.done}>{t("לפתוח את הקובץ במקום של השגיאה")}</Text>
                 </TouchableOpacity>
@@ -419,7 +420,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
           ) : null}
 
           <View style={[styles.card, { marginTop: 16 }]}>
-            <Row icon="share-outline" label={t("שיתוף בית")} sub={t("כל הקוד של בית בקובץ אחד, עם השינויים. בלי המידע, ההתחברויות והאפליקציות שלך.")} onPress={() => work(t("מכין קובץ לשיתוף…"), () => shareProject(edits.files))} testID="own-code-share" />
+            <Row icon="share-outline" label={t("שיתוף בית")} sub={t("הקוד של בית בקובץ אחד, עם השינויים. בלי החיבור לחנות, המידע, ההתחברויות והאפליקציות שלך.")} onPress={() => work(t("מכין קובץ לשיתוף…"), () => shareProject(edits.files))} testID="own-code-share" />
             <Row icon="document-attach-outline" label={t("עדכון בית מקובץ")} sub={t("קובץ שמישהו שיתף, או zip של הפרויקט")} onPress={isLive(job) ? undefined : fromFile} testID="own-code-file" />
             <Row icon="logo-github" label={t("עדכון בית מ-GitHub")} sub={t("הקוד האחרון מעמוד הפרויקט, בלי להתקין מחדש")} onPress={isLive(job) ? undefined : () => bringUpdate()} testID="own-code-github" />
             {job && job.state !== "done" ? <JobLine jobKey={OWN_KEY} style={{ paddingHorizontal: 14, paddingVertical: 10 }} /> : null}

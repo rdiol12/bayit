@@ -58,7 +58,8 @@ export function* ownSourcesSteps() {
   }
   return baseCache;
 }
-export const bulkyPrints = () => Object.fromEntries(Object.entries(OWN_TABLE.bulky).map(([p, b]) => [p, b.print]));
+/** Of the built-in files whose text isn't here: the big ones and the closed one. */
+export const bulkyPrints = () => ({ ...Object.fromEntries(Object.entries(OWN_TABLE.bulky).map(([p, b]) => [p, b.print])), ...(OWN_TABLE.closed || {}) });
 /** The big files, put together again from what the app already holds. */
 export const bulkyFiles = () =>
   Object.fromEntries(Object.entries(OWN_TABLE.bulky).map(([p, b]) => [p, `${b.head}export const ${b.name} = ${JSON.stringify(LANG_RUNTIMES)};\n`]));

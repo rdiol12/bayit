@@ -133,6 +133,45 @@ describe("the person's own changes", () => {
   });
 });
 
+describe("the closed part", () => {
+  const API = "src/bayit/store/api.js";
+  const open = { "App.js": "a1", "src/bayit/Bayit.js": "b1", "src/x.js": "x1" };
+  const v = (n, more = {}) => ({ "App.js": `a${n}`, "src/bayit/Bayit.js": `b${n}`, "src/x.js": "x1", [API]: `api${n}`, ...more });
+  const builds = {
+    "a build from before it": { base: { ...open, "src/bayit/store/client.js": "old" }, bulky: {} },
+    "a build that has it": { base: open, bulky: { [API]: core.hashOf("api1") } },
+  };
+  for (const [name, build] of Object.entries(builds)) {
+    test(`an update brings it, and it never counts as the person's: ${name}`, () => {
+      const one = up.planUpdate({ files: v(2), version: "2", ...build, have: { files: {} } });
+      expect(one.files[API]).toBe("api2");
+      expect(up.ownChanges({ files: { ...one.files, "src/x.js": "mine" }, release: one.release, ...build })).toEqual({ "src/x.js": "mine" });
+      // Code from a friend was loaded over it since: no note of an update is left.
+      const loaded = core.planOwnUpdate({ files: { "App.js": "f", "src/bayit/Bayit.js": "f", "src/x.js": "f" }, ...build, edits: one.files, release: false });
+      expect(loaded.edits[API]).toBe("api2");
+      const two = up.planUpdate({ files: v(3), version: "3", ...build, have: { files: loaded.edits, release: null } });
+      expect([two.files[API], API in two.aside, API in two.kept]).toEqual(["api3", false, false]);
+      // And back.
+      const back = up.planBack({ have: two, before: one, ...build });
+      expect([back.files[API], API in back.aside]).toEqual(["api2", false]);
+      // A new build has its own.
+      const moved = up.planNewBuild({ have: two, was: {}, base: open, bulky: { [API]: core.hashOf("api9") } });
+      expect([API in moved.fits, moved.clash.includes(API)]).toEqual([false, false]);
+    });
+    test(`a file that somebody sends doesn't replace it, a version of בית does: ${name}`, () => {
+      const edits = name === "a build that has it" ? {} : { [API]: "api2" };
+      for (const files of [v(5, { [API]: "theirs" }), { [API]: "theirs", "src/x.js": "x5" }]) {
+        expect(core.planOwnUpdate({ files, ...build, edits, release: false }).edits[API]).toBe(edits[API]);
+        expect(core.planOwnUpdate({ files, ...build, edits }).edits[API]).toBe("theirs");
+      }
+    });
+    test(`a shared copy is without it: ${name}`, () => {
+      const names = Object.keys(core.shareFiles({ base: build.base, edits: { [API]: "api2", "src/y.js": "y" } }));
+      expect(names.sort()).toEqual(["App.js", "bayit.json", "src/bayit/Bayit.js", "src/x.js", "src/y.js"]);
+    });
+  }
+});
+
 test("every word on the update's page has its English", () => {
   for (const f of ["UpdateScreen.js", "updates.js"]) {
     const text = fs.readFileSync(path.join(__dirname, "..", f), "utf8");

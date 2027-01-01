@@ -175,5 +175,9 @@ describe("this project", () => {
   test("what a build carries is sources only", () => {
     expect(Object.keys(c.base).every((p) => core.isSource(p))).toBe(true);
     expect(Object.keys(c.base).some((p) => /__tests__|own\/.*\.generated/.test(p))).toBe(false);
+    // The closed part has a number and a fingerprint, and no text.
+    expect(Object.keys(c.closed)).toEqual(["src/bayit/store/api.js"]);
+    expect(c.files).toContain("src/bayit/store/api.js");
+    expect(c.base["src/bayit/store/api.js"]).toBe(undefined);
   });
 });

@@ -8,13 +8,13 @@
  */
 import { Alert } from "react-native";
 import { t } from "../../shared/i18n";
-import { ask, loadSession, StoreError } from "./client.js";
-import { storeWebLink } from "./link.js";
+import { joinRoom, leaveRoom, loadSession, nextInRoom, openRoom, sendToRoom, webLink } from "./api.js";
+import { StoreError } from "./errors.js";
 
 const INVITE_MS = 15 * 60 * 1000;
-let bayit = { on: false, address: null, openStore: null };
+let bayit = { on: false, openStore: null };
 const agreed = new Map(); // app id -> show the name? Until Bayit closes.
-const inside = new Map(); // app id + code -> { key, token, address }
+const inside = new Map(); // app id + code -> { key, token, code }
 const waiting = new Set(); // the asks that wait for news
 const invites = new Map(); // app id in the store -> { code, until }
 
@@ -56,8 +56,7 @@ async function enter(op, args, ctx) {
   const app = ctx.thisApp?.();
   if (!app?.id) throw problem("declined", t("צריך לשמור את האפליקציה לפני שמשחקים עם אחרים."));
   if (!(await ctx.allowInternet?.())) throw problem("declined", t("לאפליקציה הזו אין גישה לאינטרנט"));
-  const { address } = bayit;
-  const session = await loadSession(address);
+  const session = await loadSession();
   if (!session) {
     Alert.alert(t("צריך חשבון בחנות"), t("כדי לשחק עם טלפון אחר נכנסים לחנות עם שם משתמש. אחר כך חוזרים למשחק."), [
       { text: t("ביטול"), style: "cancel" },
@@ -66,11 +65,11 @@ async function enter(op, args, ctx) {
     throw problem("sign_in", t("צריך להתחבר לחנות."));
   }
   const showName = agreed.has(app.id) ? agreed.get(app.id) : await mayPlay(app, session.name);
-  const body = { game: String(args.game || ""), players: args.players ?? 2, showName, ...(op === "join" ? { code: String(args.code || "") } : {}) };
-  const r = await ask(address, op === "join" ? "/v1/rooms/join" : "/v1/rooms", { body, token: session.token });
-  inside.set(`${app.id} ${r.code}`, { key: r.key, token: session.token, address });
+  const game = { game: String(args.game || ""), players: args.players ?? 2, showName };
+  const r = op === "join" ? await joinRoom(session.token, { ...game, code: String(args.code || "") }) : await openRoom(session.token, game);
+  inside.set(`${app.id} ${r.code}`, { key: r.key, token: session.token, code: r.code });
   const storeId = (ctx.apps?.() || []).find((a) => a.id === app.id)?.store?.id;
-  return { code: r.code, me: r.me, size: r.size, players: r.players, link: storeId ? `${storeWebLink(address, storeId)}?room=${r.code}` : null };
+  return { code: r.code, me: r.me, size: r.size, players: r.players, link: storeId ? webLink(storeId, r.code) : null };
 }
 
 async function run(args, ctx) {
@@ -81,23 +80,21 @@ async function run(args, ctx) {
     if (invite) invites.delete(storeId);
     return invite && invite.until > Date.now() ? invite.code : null;
   }
-  if (!bayit.on || !bayit.address) throw problem("store_off", t("כדי לשחק עם טלפון אחר מדליקים את החנות בהגדרות בית."));
+  if (!bayit.on) throw problem("store_off", t("כדי לשחק עם טלפון אחר מדליקים את החנות בהגדרות בית."));
   if (op === "create" || op === "join") return enter(op, args, ctx);
   const id = `${ctx.appId} ${args.code}`;
   const room = inside.get(id);
-  if (!room || room.address !== bayit.address) throw problem("no_room", t("המשחק הזה כבר נגמר, או שהקוד לא נכון."));
-  const { address, token, key } = room;
-  if (op === "send") return ask(address, "/v1/rooms/send", { body: { code: args.code, key, id: String(args.id || ""), data: args.data ?? null }, token });
+  if (!room) throw problem("no_room", t("המשחק הזה כבר נגמר, או שהקוד לא נכון."));
+  if (op === "send") return sendToRoom(room, String(args.id || ""), args.data ?? null);
   if (op === "leave") {
     inside.delete(id);
-    return ask(address, "/v1/rooms/leave", { body: { code: args.code, key }, token });
+    return leaveRoom(room);
   }
   if (op === "next") {
     const ctrl = new AbortController();
     waiting.add(ctrl);
     try {
-      const query = `code=${encodeURIComponent(args.code)}&key=${encodeURIComponent(key)}&after=${Number(args.after) || 0}&look=${encodeURIComponent(String(args.look || ""))}`;
-      return await ask(address, `/v1/rooms/next?${query}`, { token, seconds: 30, signal: ctrl.signal });
+      return await nextInRoom(room, { after: Number(args.after) || 0, look: String(args.look || ""), signal: ctrl.signal });
     } finally {
       waiting.delete(ctrl);
     }

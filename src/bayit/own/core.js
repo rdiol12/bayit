@@ -19,6 +19,17 @@ const ROOT_FILES = ["App.js"];
 /** Rewritten by every build: never taken from a file, never sent in one. */
 const isBuildFile = (path) => /^src\/bayit\/own\/[^/]+\.generated\.js$/.test(path) || path === "src/bayit/engine/native/nativePackages.generated.js";
 const isSource = (path) => (ROOT_FILES.includes(path) || /^src\/.+\.(js|jsx)$/.test(path)) && !/(^|\/)__tests__\//.test(path) && !isBuildFile(path);
+/**
+ * The part that talks to the store comes ready-made. Its text isn't among the
+ * sources in the app, so the editor, its search and a shared copy are without
+ * it, and a file that somebody sends doesn't replace it. A new version of
+ * בית does. What keeps the store safe is the store's own checks, not this.
+ */
+const CLOSED = ["src/bayit/store/api.js"];
+const isClosed = (path) => CLOSED.includes(path);
+/** With where it was in older builds, whose sources still have it. */
+const isHidden = (path) => isClosed(path) || path === "src/bayit/store/client.js";
+
 /** Compiled into the bundle (.jsx here are pages of the script sandbox, kept as text; .web.js is for browsers). */
 const isModule = (path) => /\.js$/.test(path) && !/\.web\.js$/.test(path);
 /** Files whose change needs a new build: native code, permissions, packages. */
@@ -351,18 +362,20 @@ const olderCompiler = (files, base) => COMPILER.some((p) => p in files && p in b
  *   edits:  the changes made so far
  * A whole version replaces the changes made so far; a few files are added to them.
  * `kept`: files that stay as they are in the app, because the ones in the zip are too old.
+ *   release: is this a version of בית itself? Only that brings the closed part (CLOSED) with it.
  */
 function planOwnUpdate(what) {
   return finish(planSteps(what));
 }
-function* planSteps({ files, base, bulky = {}, edits = {}, native = null }) {
+function* planSteps({ files, base, bulky = {}, edits = {}, native = null, release = true }) {
   const names = Object.keys(files).filter(isSource);
   if (!names.length) return { problem: "none" };
   const whole = "App.js" in files && "src/bayit/Bayit.js" in files;
-  const next = whole ? {} : { ...edits };
+  const next = whole ? Object.fromEntries(Object.entries(edits).filter(([p]) => isClosed(p))) : { ...edits };
   const kept = olderCompiler(files, base) ? COMPILER.filter((p) => p in files) : [];
   for (const path of names) {
     if (kept.includes(path)) continue;
+    if (!release && isClosed(path) && (path in bulky || path in edits)) continue;
     const text = cleanText(files[path]);
     const same = path in bulky ? bulky[path] === (yield* hashSteps(text)) : base[path] === text;
     if (same) delete next[path];
@@ -405,7 +418,7 @@ const SHARE_KIND = "bayit-code";
  */
 function shareFiles({ base, edits = {}, bulky = {}, native = {}, now = new Date() }) {
   const out = { "bayit.json": `${JSON.stringify({ kind: SHARE_KIND, v: 1, sharedAt: now.toISOString().slice(0, 10), native }, null, 1)}\n` };
-  for (const part of [base, bulky, edits]) for (const path of Object.keys(part)) if (isSource(path)) out[path] = part[path];
+  for (const part of [base, bulky, edits]) for (const path of Object.keys(part)) if (isSource(path) && !isHidden(path)) out[path] = part[path];
   return out;
 }
 
@@ -417,6 +430,7 @@ function carryOver({ edits, was, base, bulky = {} }) {
   const fits = {};
   const clash = [];
   for (const path of Object.keys(edits)) {
+    if (isClosed(path) && path in bulky) continue; // the new build has its own
     const now = path in bulky ? bulky[path] : path in base ? hashOf(base[path]) : null;
     if (path in base && base[path] === edits[path]) continue; // the new build has this very change
     if ((was[path] ?? null) === now) fits[path] = edits[path];
@@ -426,6 +440,6 @@ function carryOver({ edits, was, base, bulky = {} }) {
 }
 
 module.exports = {
-  OwnCodeError, SHARE_KIND, isSource, isModule, isNative, isComparable, isBuildFile, cleanText, hashOf, hashSteps, nativePrint, nativeDiff,
+  OwnCodeError, SHARE_KIND, isSource, isClosed, isHidden, isModule, isNative, isComparable, isBuildFile, cleanText, hashOf, hashSteps, nativePrint, nativeDiff,
   withoutStrings, requiresIn, resolveFile, workletIn, compileFile, buildModules, buildSteps, projectRoot, isBayitCode, planOwnUpdate, planSteps, countChanges, shareFiles, carryOver,
 };
