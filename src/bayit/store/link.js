@@ -20,6 +20,8 @@ export function storeSettings(fullConfig) {
   return {
     on: s.on === true,
     address: STORE_ADDRESS,
+    // Asking it once a day for a new version of בית: only while the store is on, and can be turned off alone.
+    updates: s.on === true && s.updates !== false,
     favorites: Array.isArray(s.favorites) ? s.favorites.filter((f) => isStoreAppId(f?.id)) : [],
   };
 }

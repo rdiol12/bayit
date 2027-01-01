@@ -132,6 +132,9 @@ import BayitSettings from "./BayitSettings.js";
 import IpaApps from "./IpaApps.js";
 import OwnCode from "./own/OwnCode.js";
 import { canChangeOwnCode, ownNews } from "./own/store.js";
+import UpdateScreen, { tellAboutUpdate, useUpdates } from "./own/UpdateScreen.js";
+import { hasUpdates } from "./own/updates.js";
+import { RELEASE } from "./own/version.js";
 import StoreScreen from "./store/StoreScreen.js";
 import JobsScreen from "./jobs/JobsScreen.js";
 import { setJobHost, startJobs } from "./jobs/jobs.js";
@@ -959,6 +962,7 @@ export default function App() {
     change: changeMiniApp,
     open: openMiniAppById,
     openOwnCode: () => setOwnCode({}),
+    openUpdate: () => setUpdateOpen(true),
   });
   useEffect(() => {
     if (settingsLoaded) startJobs();
@@ -967,6 +971,9 @@ export default function App() {
   const [ownCode, setOwnCode] = useState(null); // { importUri? } while the page is open
   useEffect(() => {
     if (!settingsLoaded || onboardingDone !== true) return;
+    tellAboutUpdate(tellAboutOwnCode);
+  }, [settingsLoaded, onboardingDone]);
+  const tellAboutOwnCode = () => {
     const news = ownNews();
     if (!news) return;
     Alert.alert(
@@ -977,7 +984,7 @@ export default function App() {
         { text: tr("הקוד של בית"), onPress: () => setOwnCode({}) },
       ],
     );
-  }, [settingsLoaded, onboardingDone]);
+  };
   const openOutsideFile = async (url) => {
     if (/\.ipa(\?|$)/i.test(String(url))) {
       setIpaScreen({ importUri: copyOpenedFile(url) });
@@ -1068,7 +1075,10 @@ export default function App() {
   // The store of apps: only when it is turned on in the settings (store/link.js).
   const [storeOpen, setStoreOpen] = useState(null); // { appId? } while it is open
   const changeStore = (patch) => updateFullConfig((c) => ({ ...c, store: { ...(c.store || {}), ...patch } }));
-  const { on: storeOn, address: storeAddress } = storeSettings(fullConfig);
+  const { on: storeOn, address: storeAddress, updates: askForUpdates } = storeSettings(fullConfig);
+  // A new version of בית itself, from the store's server (own/updates.js).
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const bayitUpdate = useUpdates({ on: askForUpdates, address: storeAddress, ready: settingsLoaded && onboardingDone === true });
   useEffect(() => connectRooms({ on: storeOn, address: storeAddress, openStore: () => setStoreOpen({ tab: "mine" }) }), [storeOn, storeAddress]);
   const openStoreApp = (appId, room) => {
     if (storeSettings(fullConfigRef.current).on) {
@@ -1510,6 +1520,8 @@ export default function App() {
                 onManageApps={() => setMiniManager({})}
                 onOpenStore={storeSettings(fullConfig).on ? () => setStoreOpen({}) : null}
                 onOpenJobs={() => setJobsOpen(true)}
+                newVersion={bayitUpdate.notice?.version || null}
+                onUpdate={() => setUpdateOpen(true)}
                 openCount={openIds.length}
                 onOpenSwitcher={() => setSwitcherOpen(true)}
                 // בית's own settings; the salary app's settings are inside it.
@@ -1612,6 +1624,16 @@ export default function App() {
                 setBayitSettings(false);
                 setTimeout(() => setStoreOpen({}), 450);
               }}
+              version={RELEASE.version}
+              newVersion={bayitUpdate.update?.version || null}
+              onUpdate={
+                hasUpdates()
+                  ? () => {
+                      setBayitSettings(false);
+                      setTimeout(() => setUpdateOpen(true), 450);
+                    }
+                  : null
+              }
               onOwnCode={
                 canChangeOwnCode()
                   ? () => {
@@ -1628,6 +1650,18 @@ export default function App() {
               onClose={() => setOwnCode(null)}
             />
             <JobsScreen visible={jobsOpen} onClose={() => setJobsOpen(false)} />
+            <UpdateScreen
+              visible={updateOpen}
+              storeOn={storeOn}
+              address={storeAddress}
+              update={bayitUpdate.update}
+              onCheck={() => bayitUpdate.check()}
+              onOpenStore={() => {
+                setUpdateOpen(false);
+                setTimeout(() => setStoreOpen({ tab: "mine" }), 450);
+              }}
+              onClose={() => setUpdateOpen(false)}
+            />
             <StoreScreen
               visible={!!storeOpen && storeSettings(fullConfig).on}
               fullConfig={fullConfig}

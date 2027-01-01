@@ -8,12 +8,13 @@ import { t, appName } from "../../shared/i18n/index.js";
 import { appsHost, jobs } from "../jobs/jobs.js";
 import { spread, stopsAll } from "../jobs/pace.js";
 import { planSteps } from "./core.js";
+import { printSteps, VERSION } from "./updateCore.js";
 import { bulkyPrints, compileSteps, nativeParts, ownSourcesSteps, readEdits } from "./store.js";
 import { downloadProject, dropFile, readProjectFile } from "./files.js";
 
 export const OWN_KEY = "bayit";
 let brought = null;
-/** { name, plan, ready } once, when one waits for a yes. */
+/** { name, plan, ready, release } once, when one waits for a yes. */
 export const takeBrought = () => {
   const b = brought;
   brought = null;
@@ -21,7 +22,7 @@ export const takeBrought = () => {
 };
 
 /** Work that says how far it got. */
-function* telling(work, tell) {
+export function* telling(work, tell) {
   let r = work.next();
   while (!r.done) {
     if (r.value) tell(r.value);
@@ -63,7 +64,10 @@ export function bringUpdate({ uri = null, name = "GitHub" } = {}) {
         ctx.stage("בודק את הקוד");
         ready = await spread(telling(compileSteps(plan.edits), ({ done, left }) => ctx.progress(done, done + left, "count")), ctx.pace);
       }
-      brought = { name, plan, ready };
+      // Code from the project's own page is a version of בית, like an update; a file somebody shared is their changes.
+      const version = /version: "([\d.]+)"/.exec(files["src/bayit/own/version.js"] || "")?.[1];
+      const release = !plan.whole ? undefined : !uri && VERSION.test(version) ? { version, prints: await spread(printSteps(plan.edits), ctx.pace) } : null;
+      brought = { name, plan, ready, release };
       return { note: t("מוכן. שום דבר לא הוחלף עדיין."), open: { label: t("המשך"), run: () => appsHost()?.openOwnCode() } };
     },
   });

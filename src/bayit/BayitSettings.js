@@ -100,6 +100,9 @@ export default function BayitSettings({
   onManageApps,
   onOpenIpa,
   onOwnCode, // only on builds that can change their own code
+  onUpdate, // only when this בית gets updates (own/updates.js)
+  version,
+  newVersion, // waits to be installed, or null
   onOpenStore,
 }) {
   const insets = useSafeAreaInsets();
@@ -107,7 +110,7 @@ export default function BayitSettings({
   const themeMode = fullConfig.themeMode || "system";
   const language = fullConfig.language === "en" ? "en" : "he";
   const startApp = fullConfig.startApp || null;
-  const storeOn = storeSettings(fullConfig).on;
+  const { on: storeOn, updates } = storeSettings(fullConfig);
   const all = [{ id: SALARY_APP_ID, name: t("שכר") }, ...apps.map((a) => ({ ...a, name: a.name || t("אפליקציה") }))];
 
   return (
@@ -198,10 +201,20 @@ export default function BayitSettings({
               <Ionicons name="storefront-outline" size={22} color={T.accent} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowLabel}>{t("הצגת החנות")}</Text>
-                <Text style={styles.sub}>{storeOn ? t("בית מתחברת לחנות רק כשהיא פתוחה.") : t("כבויה: בית לא מתחברת לחנות.")}</Text>
+                <Text style={styles.sub}>{!storeOn ? t("כבויה: בית לא מתחברת לחנות.") : onUpdate && updates ? t("בית מתחברת לחנות כשהיא פתוחה, ופעם ביום כדי לבדוק אם יש גרסה חדשה של בית.") : t("בית מתחברת לחנות רק כשהיא פתוחה.")}</Text>
               </View>
               <Switch value={storeOn} onValueChange={(on) => onChange("store", { ...(fullConfig.store || {}), on })} trackColor={{ true: T.accent }} testID="bayit-store-switch" />
             </View>
+            {storeOn && onUpdate ? (
+              <View style={[styles.row, styles.rowBorder]}>
+                <Ionicons name="refresh-outline" size={22} color={T.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowLabel}>{t("בדיקת עדכונים לבית")}</Text>
+                  <Text style={styles.sub}>{updates ? t("פעם ביום, עם החשבון שלך בחנות.") : t("כבויה: אפשר לבדוק בעמוד העדכון.")}</Text>
+                </View>
+                <Switch value={updates} onValueChange={(on) => onChange("store", { ...(fullConfig.store || {}), updates: on })} trackColor={{ true: T.accent }} testID="bayit-updates-switch" />
+              </View>
+            ) : null}
             {storeOn ? (
               <TouchableOpacity style={styles.row} onPress={onOpenStore}>
                 <Text style={[styles.rowLabel, { flex: 1 }]}>{t("פתיחת החנות")}</Text>
@@ -211,6 +224,16 @@ export default function BayitSettings({
           </View>
 
           <View style={[styles.card, { marginTop: 16 }]}>
+            {onUpdate ? (
+              <TouchableOpacity style={[styles.row, styles.rowBorder]} onPress={onUpdate} testID="bayit-update-row">
+                <Ionicons name="arrow-down-circle-outline" size={22} color={T.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowLabel}>{t("עדכון {0}", appName())}</Text>
+                  <Text style={[styles.sub, newVersion ? { color: T.accent } : null]}>{newVersion ? t("גרסה {0} מחכה", newVersion) : t("גרסה {0}", version)}</Text>
+                </View>
+                <Ionicons name="chevron-back" size={16} color={T.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
             {onOwnCode ? (
               <TouchableOpacity style={[styles.row, styles.rowBorder]} onPress={onOwnCode} testID="bayit-own-code">
                 <Ionicons name="code-slash-outline" size={22} color={T.accent} />

@@ -6,6 +6,13 @@ so a change reaches the phone in the first build made after it merged.
 
 ## January 1, 2027
 
+### Updating with one tap
+- When there is a new version, a line on the home screen says so. Its page shows what changed and has one button, "עדכון": בית brings the new code, checks it and opens again, without installing. It is in the downloads page like everything else that comes, so you can close the page and carry on, and install when you want. The same page goes back to the version before
+- Each update is signed, and the phone checks the signature with a key that is part of בית's code. The server it comes from can't make or change one. A version that is older, cut off or changed on the way isn't installed, and a version that doesn't reach the first screen goes back by itself, with everything as it was
+- Changes you made to בית's code stay when the new version didn't touch the same file. Otherwise בית asks first and keeps your change aside, as a file you can share or load again
+- A version that also changes parts only a build can bring says so, and leads to the download page
+- Updates come through the store: once a day while it is on and you are signed in, with a switch of its own in the settings. While the store is off, בית doesn't contact it at all. Loading בית's code from a file or from GitHub works as before, and nothing there needs a signature
+
 ### Downloads and updates
 - A download, an install or an update no longer freezes בית. The work is done in small pieces with the screen's turn between them, and the files come and are opened beside it, so you can go on using בית, close the store or open another app meanwhile
 - "הורדות ועדכונים", one page for all of it, opens from the home screen and from the store while there is something in it: what each one does now, how much came, a way to stop it or try again, and what finished. The same progress shows where you pressed. Apps from the store and their updates, packages, the full Python, an app from another phone's QR code and בית's own code all go through it, two at a time

@@ -17,7 +17,7 @@ import { CODE_COLORS } from "../engine/editor/codeTokens.js";
 import { useScriptHost } from "../engine/scripts/ScriptHost.js";
 import { isModule, isSource, resolveFile, workletIn } from "./core.js";
 import {
-  compileSteps, dropEdits, editsAfterBuild, forgetFailure, hasPackage, inBuild, installEdits, ownSources, ownSourcesSteps, ownStatus,
+  cleanFile, compileSteps, dropEdits, editsAfterBuild, forgetFailure, hasPackage, inBuild, installEdits, ownEdits, ownSources, ownSourcesSteps, ownStatus, readEdits,
   restartBayit, runBuiltInCode, runPreviousCode, saveEdits,
 } from "./store.js";
 import { pickProjectFile, shareProject } from "./files.js";
@@ -88,7 +88,12 @@ function Editor({ edits, start, onSave, onRun, canRun, onClose, work }) {
     return out;
   }, [edits]);
   const names = Object.keys(texts).length;
-  const files = useMemo(() => Object.keys(texts).map((path) => ({ path, lang: "jsx", changed: path in edits, canDelete: !(path in base) })), [edits, names]);
+  // After an update, "changed" is what the person changed, and not what the update brought.
+  const saved = readEdits();
+  const files = useMemo(() => {
+    const mine = ownEdits({ ...saved, files: edits });
+    return Object.keys(texts).map((path) => ({ path, lang: "jsx", changed: path in mine, canDelete: !(path in base) && !(path in (saved.release?.prints || {})) }));
+  }, [edits, names]);
   const project = {
     read: (p) => texts[p] ?? null,
     resolve: (from, name) => resolveFile(from, name, (p) => p in texts || p in base || inBuild(p)),
@@ -132,7 +137,7 @@ function Editor({ edits, start, onSave, onRun, canRun, onClose, work }) {
       title={t("הקבצים של בית")}
       files={files}
       read={(path) => texts[path] ?? null}
-      original={(path) => base[path] ?? null}
+      original={(path) => cleanFile(saved, path)}
       all={() => texts}
       onWrite={save}
       check={check}
@@ -204,7 +209,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
   };
 
   /** Compiles, saves and opens בית again with these changes. */
-  const run = (files, label) =>
+  const run = (files, label, release) =>
     work(t("מכין את הקוד…"), async () => {
       const { modules, problems } = await inPieces(compileSteps(files));
       if (problems.length) {
@@ -215,7 +220,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
           ...(there ? [{ text: t("לתקן"), onPress: () => showPlace(first.path, first.line ? { line: first.line } : undefined) }] : []),
         ]);
       }
-      installEdits(saveEdits(files, label), modules);
+      installEdits(saveEdits(files, label, release), modules);
       return restart();
     });
 
@@ -228,7 +233,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
     }
   };
   /** A version that came (bringUpdate.js): what is in it, and whether to run it. */
-  const askAbout = ({ name, plan, ready }) => {
+  const askAbout = ({ name, plan, ready, release }) => {
     // A few files go on top of the changes made so far, so those come to this build first.
     if (!plan.whole && ownStatus().stale) return putOnNewBuild();
     const names = Object.keys(plan.edits);
@@ -242,10 +247,12 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
     if (ready.problems.length) {
       return Alert.alert(t("הקוד לא נטען"), [t("הוא לא מתאים לבנייה שמותקנת. צריך להתקין בנייה חדשה, או לתקן את הקובץ:"), list(ready.problems.map(problemText))].join("\n"));
     }
+    const mine = ownEdits();
+    const dropped = !plan.whole ? [] : status?.edits.release ? Object.keys(mine).filter((p) => plan.edits[p] !== mine[p]) : plan.dropped;
     const lines = [
       plan.changed.length ? t("קבצים שיוחלפו: {0}", plan.changed.length) : null,
       plan.added.length ? t("קבצים חדשים: {0}", plan.added.length) : null,
-      plan.dropped.length ? t("שינויים שלך שלא נמצאים בקובץ ויימחקו: {0}", plan.dropped.map((p) => p.split("/").pop()).join(", ")) : null,
+      dropped.length ? t("שינויים שלך שלא נמצאים בקובץ ויימחקו: {0}", dropped.map((p) => p.split("/").pop()).join(", ")) : null,
       plan.kept.length ? t("הקבצים שמכינים את הקוד לריצה ישנים יותר בקובץ הזה, אז הם נשארים של הבנייה: {0}", plan.kept.map((p) => p.split("/").pop()).join(", ")) : null,
       plan.native.length ? t("הקובץ נכתב לבנייה עם חלקים אחרים של הטלפון ({0} קבצים), אז משהו בו יכול לא לעבוד עד שמתקינים בנייה חדשה.", plan.native.length) : null,
       "",
@@ -259,7 +266,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
         text: t("טעינה והפעלה"),
         onPress: () =>
           work(t("מכין את הקוד…"), async () => {
-            installEdits(saveEdits(plan.edits, name || null), ready.modules);
+            installEdits(saveEdits(plan.edits, name || null, release), ready.modules);
             return restart();
           }),
       },
@@ -287,8 +294,21 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
       return restart();
     });
 
-  const askDrop = () =>
-    Alert.alert(t("מחיקת כל השינויים"), t("השינויים בקוד של בית יימחקו, ובית תיפתח שוב עם הקוד המובנה. האפליקציות והמידע שלך נשארים."), [
+  /** One file as it was before the person changed it: as the update brought it, or as it was built in. */
+  const withClean = (files, p) => {
+    const { [p]: _gone, ...rest } = files;
+    return p in (status.edits.release?.prints || {}) && cleanFile(status.edits, p) !== null ? { ...rest, [p]: cleanFile(status.edits, p) } : rest;
+  };
+  const askDrop = () => {
+    const release = status.edits.release;
+    if (release && !status.stale) {
+      const clean = Object.keys(status.mine).reduce(withClean, status.edits.files);
+      return Alert.alert(t("מחיקת כל השינויים"), t("השינויים שלך בקוד של בית יימחקו, ובית תיפתח שוב עם גרסה {0} כמו שהגיעה. האפליקציות והמידע שלך נשארים.", release.version), [
+        { text: t("ביטול"), style: "cancel" },
+        { text: t("מחיקה"), style: "destructive", onPress: () => run(clean) },
+      ]);
+    }
+    return Alert.alert(t("מחיקת כל השינויים"), t("השינויים בקוד של בית יימחקו, ובית תיפתח שוב עם הקוד המובנה. האפליקציות והמידע שלך נשארים."), [
       { text: t("ביטול"), style: "cancel" },
       {
         text: t("מחיקה"),
@@ -303,6 +323,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
         },
       },
     ]);
+  };
 
   // After a new build: the changes go on top of it, except in files that it changed too.
   const putOnNewBuild = () => {
@@ -326,7 +347,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
         {
           text: t("העברה"),
           onPress: () => {
-            if (count) return run(fits);
+            if (count) return run(fits, undefined, null);
             dropEdits();
             runBuiltInCode();
             return again();
@@ -352,18 +373,21 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
 
   const page = () => {
     const { running, failed, edits } = status;
-    const names = Object.keys(edits.files).sort();
+    const names = Object.keys(status.mine).sort();
+    const changed = Object.keys(edits.files).length > 0;
     return (
       <>
         <Header left={t("סגירה")} onLeft={onClose} title={t("הקוד של בית")} />
         <ScrollView contentContainerStyle={styles.body}>
           <View style={[styles.card, { padding: 14, gap: 6 }]}>
-            <Text style={styles.big}>{running ? t("פועל קוד ששונה") : t("פועל הקוד המובנה")}</Text>
+            <Text style={styles.big}>{!running ? t("פועל הקוד המובנה") : names.length || !edits.release ? t("פועל קוד ששונה") : t("בית, גרסה {0}", edits.release.version)}</Text>
             <Text style={styles.sub}>
               {status.off
                 ? t("השינויים כבויים בהגדרות האייפון, בעמוד של בית. הפעלה מכאן מדליקה אותם שוב.")
                 : running
-                  ? t("{0} קבצים שונו מאז הבנייה.", running.count)
+                  ? edits.release
+                    ? names.length ? t("גרסה {0}, ועליה {1} קבצים ששינית.", edits.release.version, names.length) : t("העדכון הגיע בלי התקנה מחדש.")
+                    : t("{0} קבצים שונו מאז הבנייה.", running.count)
                   : t("כל הקוד של בית פתוח: אפשר לשתף אותו, לטעון גרסה מקובץ ולשנות כל קובץ.")}
             </Text>
           </View>
@@ -412,14 +436,13 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
                     style={[styles.row, i < arr.length - 1 && styles.rowBorder, { flexDirection: "row" }]}
                     onPress={isModule(p) && !isMadeByScript(p) && !status.stale ? () => setEditor({ path: p }) : undefined}
                     onLongPress={() =>
-                      Alert.alert(p, t("להחזיר את הקובץ לקוד המובנה?"), [
+                      Alert.alert(p, edits.release ? t("להחזיר את הקובץ למה שהיה לפני השינוי שלך?") : t("להחזיר את הקובץ לקוד המובנה?"), [
                         { text: t("ביטול"), style: "cancel" },
                         {
                           text: t("החזרה"),
                           style: "destructive",
                           onPress: () => {
-                            const { [p]: _gone, ...rest } = edits.files;
-                            saveEdits(rest);
+                            saveEdits(withClean(edits.files, p));
                             again();
                           },
                         },
@@ -430,17 +453,17 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
                   </TouchableOpacity>
                 ))}
               </View>
-              <Text style={styles.hint}>{t("לחיצה ארוכה מחזירה קובץ אחד לקוד המובנה.")}</Text>
+              <Text style={styles.hint}>{edits.release ? t("לחיצה ארוכה מחזירה קובץ אחד למה שהיה לפני השינוי שלך.") : t("לחיצה ארוכה מחזירה קובץ אחד לקוד המובנה.")}</Text>
             </>
           ) : null}
 
-          {running || names.length ? (
+          {running || changed ? (
             <View style={[styles.card, { marginTop: 16 }]}>
               {status.canGoBack ? (
                 <Row icon="arrow-undo-outline" label={t("חזרה לגרסה הקודמת")} onPress={() => work(t("חוזר לגרסה הקודמת…"), async () => { runPreviousCode(); return restart(); })} />
               ) : null}
               {running ? <Row icon="home-outline" label={t("חזרה לקוד המובנה")} sub={t("השינויים נשמרים ואפשר להפעיל אותם שוב")} onPress={goBuiltIn} testID="own-code-builtin" /> : null}
-              <Row icon="trash-outline" color={T.red} label={t("מחיקת כל השינויים")} onPress={askDrop} last />
+              {names.length || !edits.release ? <Row icon="trash-outline" color={T.red} label={t("מחיקת כל השינויים")} onPress={askDrop} last /> : null}
             </View>
           ) : null}
           <Text style={styles.hint}>

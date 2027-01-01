@@ -5,7 +5,7 @@
 import React from "react";
 import { View, Text, TouchableOpacity, Platform } from "react-native";
 import { t } from "../../shared/i18n";
-import { markWorking, watchBackgroundLaunch, noteFailure, restartBayit, runBuiltInCode } from "./store.js";
+import { hasPreviousCode, markWorking, watchBackgroundLaunch, noteFailure, restartBayit, runBuiltInCode, runPreviousCode } from "./store.js";
 
 // Long enough for a screen that fails while it settles, short enough that
 // closing the app right away rarely counts as a failure.
@@ -31,6 +31,7 @@ class Guard extends React.Component {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    const previous = hasPreviousCode();
     return (
       <View style={{ flex: 1, justifyContent: "center", gap: 14, padding: 28, backgroundColor: "#0F1419" }} testID="own-code-failed">
         <Text style={{ color: "#fff", fontSize: 20, fontWeight: "700", textAlign: "center" }}>{t("הקוד ששונה נעצר")}</Text>
@@ -39,13 +40,14 @@ class Guard extends React.Component {
         </Text>
         <TouchableOpacity
           onPress={() => {
-            runBuiltInCode();
+            if (previous) runPreviousCode();
+            else runBuiltInCode();
             restartBayit();
           }}
           style={{ alignSelf: "center", backgroundColor: "#3E8ED0", borderRadius: 12, paddingVertical: 12, paddingHorizontal: 22 }}
           accessibilityRole="button"
         >
-          <Text style={{ color: "#fff", fontSize: 16, fontWeight: "700" }}>{t("חזרה לקוד המובנה")}</Text>
+          <Text style={{ color: "#fff", fontSize: 16, fontWeight: "700" }}>{previous ? t("חזרה לגרסה הקודמת") : t("חזרה לקוד המובנה")}</Text>
         </TouchableOpacity>
         <Text style={{ color: "#B8C1CC", fontSize: 13, textAlign: "center" }}>{t("השינויים והמידע שלך נשמרים.")}</Text>
       </View>

@@ -54,7 +54,7 @@ export async function downloadProject(options) {
 }
 export const dropFile = (uri) => FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
 
-const bytesToBase64 = (bytes) => {
+export const bytesToBase64 = (bytes) => {
   let bin = "";
   for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
   return globalThis.btoa(bin);

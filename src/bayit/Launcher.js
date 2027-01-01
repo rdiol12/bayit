@@ -91,6 +91,8 @@ export default function Launcher({
   onOpenSwitcher,
   onOpenStore, // only while the store is turned on
   onOpenJobs,
+  newVersion, // of בית itself, or null (own/updates.js)
+  onUpdate,
 }) {
   const insets = useSafeAreaInsets();
 
@@ -173,6 +175,14 @@ export default function Launcher({
       </View>
 
       <JobsStrip onPress={onOpenJobs} style={{ marginHorizontal: 20, marginBottom: 4 }} />
+      {newVersion ? (
+        <TouchableOpacity style={styles.update} onPress={onUpdate} activeOpacity={0.8} accessibilityRole="button" testID="bayit-update-notice">
+          <Ionicons name="arrow-down-circle" size={24} color={T.accent} />
+          <Text style={styles.updateText}>{t("יש גרסה חדשה של {0}: {1}", appName(), newVersion)}</Text>
+          <Text style={styles.updateGo}>{t("עדכון")}</Text>
+        </TouchableOpacity>
+      ) : null}
+
       <ScrollView contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 32 }]}>
         <Tile
           label={t("שכר")}
@@ -259,6 +269,9 @@ const styles = themedStyles(() =>
   StyleSheet.create({
     // Above the salary app's tab bar (zIndex 1000), below an open app (1500).
     root: { backgroundColor: T.bg, zIndex: 1400, elevation: 14 },
+    update: { flexDirection: "row-reverse", alignItems: "center", gap: 10, backgroundColor: T.accentLight, borderRadius: 14, marginHorizontal: 16, marginBottom: 12, paddingHorizontal: 14, paddingVertical: 12 },
+    updateText: { flex: 1, color: T.text, fontSize: 15, fontWeight: "600", textAlign: "right" },
+    updateGo: { color: T.accent, fontSize: 15, fontWeight: "700" },
     // Hebrew is the base layout (right to left); themedStyles mirrors it for English.
     header: {
       flexDirection: "row-reverse",

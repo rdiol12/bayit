@@ -4,7 +4,8 @@
  * modules/bayit-own keeps small files that no app and no other program sees:
  *   state.json   { cur, prev, failed }  read by loader.js at every launch
  *   a.json, b.json   compiled code, two places so the version before stays
- *   edits.json   the changed sources, as the person left them
+ *   edits.json   the changed sources, as the person left them; after an
+ *                update (updates.js) also which of them are the update's
  * cur and prev: { slot, stamp, proven, tries, label, at, count }.
  *
  * @own-code 2 (see COMPILER in core.js)
@@ -18,7 +19,8 @@ import { unzipSteps } from "../jobs/unzip.js";
 import { LANG_RUNTIMES } from "../engine/scripts/langs/runtimes.generated.js";
 import { OWN_TABLE } from "./table.generated.js";
 import { OWN_SOURCES } from "./sources.generated.js";
-import { buildSteps, carryOver, countChanges, hashOf } from "./core.js";
+import { buildSteps, countChanges, hashOf } from "./core.js";
+import { ownChanges, planNewBuild } from "./updateCore.js";
 import { freshLoops } from "./loops.js";
 
 /** How long a launch must stay in the background to be one with no screen. */
@@ -30,16 +32,19 @@ const launch = () => globalThis.__bayitOwn || null;
 /** Can this build change its own code? */
 export const canChangeOwnCode = () => !!(Native && OWN_TABLE && OWN_SOURCES && launch());
 
-const readJson = (name) => {
+export const readJson = (name) => {
   try {
     return JSON.parse(Native.read(name) || "null");
   } catch {
     return null;
   }
 };
-const writeJson = (name, value) => {
+export const writeJson = (name, value) => {
   if (!Native.write(name, JSON.stringify(value))) throw new Error("could not save");
 };
+export const removeFile = (name) => Native.remove(name);
+/** The changed code that runs now, or null for the code that was built in. */
+export const runningChange = () => launch()?.running || null;
 const readState = () => readJson("state.json") || { cur: null, prev: null, failed: null };
 
 let baseCache = null;
@@ -95,23 +100,43 @@ export function* compileSteps(edits, only) {
   });
 }
 
-/** What the person changed so far: { files, was, label, from }. */
+/** What changed so far: { files, was, label, release, released }. release: the update among it (updateCore.js). */
 export function readEdits() {
   const e = readJson("edits.json");
   return e && e.files ? e : { files: {}, was: {}, label: null, stamp: OWN_TABLE.stamp };
 }
 
-/** Keeps the changes, with the fingerprint each file had, for the day a new build is installed. */
-export function saveEdits(files, label = null) {
+/**
+ * Keeps the changes, with the fingerprint each file had, for the day a new
+ * build is installed. release: of an update being installed, null for code
+ * that isn't one; without it, the one before stays.
+ */
+export function saveEdits(files, label = null, release = undefined) {
   const old = readEdits();
   const base = ownSources();
   const bulky = bulkyPrints();
   const was = {};
   for (const p of Object.keys(files)) was[p] = p in base ? hashOf(base[p]) : (bulky[p] ?? null);
   const next = { files, was, label: label ?? old.label ?? null, stamp: OWN_TABLE.stamp };
+  const from = release === undefined ? old.release : release;
+  if (from) {
+    next.release = from;
+    // The update's own text of a file that the person changed: the editor compares with it and can go back to it.
+    next.released = {};
+    for (const [p, print] of Object.entries(from.prints)) {
+      if (p in files && hashOf(files[p]) === print) continue;
+      const text = [old.released?.[p], old.files[p]].find((x) => typeof x === "string" && hashOf(x) === print);
+      if (text !== undefined) next.released[p] = text;
+    }
+  }
   writeJson("edits.json", next);
   return next;
 }
+
+/** The files that the person changed, without the ones an update brought: { path: text, or null for a removed one }. */
+export const ownEdits = (edits = readEdits()) => ownChanges({ files: edits.files, release: edits.release, base: ownSources(), bulky: bulkyPrints() });
+/** A file as it was before the person changed it: the update's text, or the build's. */
+export const cleanFile = (edits, path) => edits.released?.[path] ?? (path in (edits.release?.prints || {}) ? edits.files[path] : ownSources()[path]) ?? null;
 
 /** Everything the page shows. */
 export function ownStatus() {
@@ -126,6 +151,7 @@ export function ownStatus() {
     failed: s.failed || null,
     stale: names.length > 0 && edits.stamp !== OWN_TABLE.stamp,
     edits,
+    mine: names.length ? ownEdits(edits) : {},
     ...countChanges(edits.files, ownSources(), bulkyPrints()),
     waiting: names.length > 0 && (!running || running.print !== hashOf(JSON.stringify(edits.files))),
     canGoBack: !!(s.prev && s.prev.stamp === OWN_TABLE.stamp && running),
@@ -153,6 +179,7 @@ export function runBuiltInCode() {
   writeJson("state.json", { cur: null, prev: null, failed: null });
 }
 /** Back to the version before this one. */
+export const hasPreviousCode = () => readState().prev?.stamp === OWN_TABLE.stamp;
 export function runPreviousCode() {
   const s = readState();
   if (s.prev) writeJson("state.json", { cur: { ...s.prev, tries: 0 }, prev: null, failed: null });
@@ -176,14 +203,21 @@ export function ownNews() {
   if (!l.stale) return null;
   const s = readState();
   if (s.told === OWN_TABLE.stamp) return null;
+  // Only an older update, and no changes of the person's: the new build takes its place.
+  const { fits, clash } = editsAfterBuild();
+  if (!Object.keys(fits).length && !clash.length) {
+    dropEdits();
+    runBuiltInCode();
+    return null;
+  }
   writeJson("state.json", { ...s, told: OWN_TABLE.stamp });
   return "stale";
 }
 
-/** After a new build: { fits, clash } of the changes made on the one before. */
+/** After a new build: { fits, clash } of the person's changes made on the one before. An older update's files are left behind. */
 export const editsAfterBuild = () => {
   const e = readEdits();
-  return carryOver({ edits: e.files, was: e.was || {}, base: ownSources(), bulky: bulkyPrints() });
+  return planNewBuild({ have: e, was: e.was || {}, base: ownSources(), bulky: bulkyPrints() });
 };
 
 /** Opens בית again, with the code chosen last. */

@@ -24,7 +24,10 @@ describe("address and links", () => {
   test("off until it is turned on", () => {
     expect(storeSettings({}).on).toBe(false);
     expect(storeSettings({ store: { on: "yes" } }).on).toBe(false);
-    expect(storeSettings({ store: { on: true, address: "S.example.com", favorites: [{ id: "abcdefg234" }, { id: "../x" }, null] } })).toEqual({ on: true, address: STORE_ADDRESS, favorites: [{ id: "abcdefg234" }] });
+    // The daily question about a new Bayit never outlives the store's own switch.
+    expect(storeSettings({ store: { on: false, updates: true } }).updates).toBe(false);
+    expect(storeSettings({ store: { on: true, updates: false } }).updates).toBe(false);
+    expect(storeSettings({ store: { on: true, address: "S.example.com", favorites: [{ id: "abcdefg234" }, { id: "../x" }, null] } })).toEqual({ on: true, updates: true, address: STORE_ADDRESS, favorites: [{ id: "abcdefg234" }] });
   });
 });
 
