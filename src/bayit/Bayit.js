@@ -92,7 +92,7 @@ import { ScriptHostProvider, useScriptHost } from "./engine/scripts/ScriptHost.j
 import { ScriptTriggers } from "./engine/scripts/triggers.js";
 import { runScriptWith } from "./engine/blocks/script.js";
 import { useMiniAppEngine } from "./engine/MiniAppScreen.js";
-import MiniAppsManager, { HomeScreenSheet } from "./engine/MiniAppsManager.js";
+import MiniAppsManager, { HomeScreenSheet, confirmDeleteApp } from "./engine/MiniAppsManager.js";
 import { importPicked } from "./engine/importPicked.js";
 import {
   getMiniApps,
@@ -107,9 +107,9 @@ import {
   miniAppIdFromUrl,
 } from "./engine/miniApps.js";
 import { themeOverrideOf, fontFamilyFor } from "./engine/miniAppTheme.js";
-import { readMiniAppFiles, writeMiniAppFiles, keepImage, readOutsideFile } from "./engine/miniAppFiles.js";
+import { readMiniAppFiles, writeMiniAppFiles, keepImage, readOutsideFile, shareMiniAppFile } from "./engine/miniAppFiles.js";
 import { loadAllAppDbs, allAppDbs, restoreAppDbs } from "./engine/appDb.js";
-import { AppFromLink } from "./engine/editor/AppQr.js";
+import { AppFromLink, AppQrModal } from "./engine/editor/AppQr.js";
 import { copyOpenedFile } from "../shared/widgetBridge.js";
 import useMiniAppLinks, { peekStartLink } from "./hooks/useMiniAppLinks.js";
 import { appIdOfQuickAction } from "./engine/appSystem.js";
@@ -129,7 +129,9 @@ import { NotifyIconKeeper } from "./engine/AppIconMaker.js";
 import { deleteAppFiles } from "./engine/deleteApp.js";
 import Launcher, { SALARY_APP_ID } from "./Launcher.js";
 import BayitSettings from "./BayitSettings.js";
-import IpaApps from "./IpaApps.js";
+import IpaApps, { confirmDeleteIpa } from "./IpaApps.js";
+import { addAppWidget } from "./AppMenu.js";
+import { appMenu, ipaMenu, salaryMenu } from "./appMenuItems.js";
 import OwnCode from "./own/OwnCode.js";
 import { canChangeOwnCode, ownNews } from "./own/store.js";
 import UpdateScreen, { tellAboutUpdate, useUpdates } from "./own/UpdateScreen.js";
@@ -142,7 +144,7 @@ import "./jobs/appJobs.js";
 import { storeAppFromLink, storeRoomFromLink, storeSettings } from "./store/link.js";
 import { connectRooms, keepInvite } from "./store/rooms.js";
 import { isBayitCode } from "./own/core.js";
-import { lastLaunchError, loadIpaApps, installedCode, appStatus, launchApp, absUri } from "./engine/ipaApps.js";
+import { lastLaunchError, loadIpaApps, installedCode, appStatus, launchApp, absUri, ipaExtras } from "./engine/ipaApps.js";
 import * as IpaFS from "expo-file-system/legacy";
 import { SALARY_ICON_BASE64, SALARY_ICON_URI } from "../apps/salary/salaryIcon.js";
 import AppSplash from "./AppSplash.js";
@@ -268,6 +270,10 @@ export default function App() {
     setOpenMiniId(null);
     setHomeOpen(false);
     setSwitcherOpen(false);
+  };
+  const openSalarySettings = () => {
+    openSalary();
+    setTimeout(() => setModals((m) => ({ ...m, settings: true })), 450);
   };
   // The salary app is on screen: it counts as open (for the switcher).
   useEffect(() => {
@@ -920,7 +926,7 @@ export default function App() {
   // Opened from a home screen icon.
   // A file opened with SalaryPro from another app (Files, Mail, a chat):
   // an app file, code, or a whole app in a .zip.
-  // iPhone apps (.ipa): { importUri?, runId?, moreId? } while the screen is open.
+  // iPhone apps (.ipa): { importUri?, runId?, partId?, part? } while the screen is open.
   const [ipaScreen, setIpaScreen] = useState(null);
   // The .ipa apps, for their tiles on the home screen.
   const [ipaList, setIpaList] = useState([]);
@@ -1133,6 +1139,75 @@ export default function App() {
     }, 450);
   };
   const homeSheetApp = homeSheet ? homeAppOf(homeSheet.id) : null;
+  const setStartApp = (id) =>
+    updateFullConfig((c) => {
+      const { startApp, ...rest } = c;
+      return id ? { ...rest, startApp: id } : rest;
+    });
+  // Deletes an app with everything it kept. Whoever calls it has asked first.
+  const deleteMiniApp = (id) => {
+    const app = findMiniApp(fullConfigRef.current, id);
+    quitApp(id);
+    updateFullConfig((c) => {
+      const { startApp, ...rest } = removeMiniApp(c, id);
+      return startApp && startApp !== id ? { ...rest, startApp } : rest;
+    });
+    deleteAppFiles(app || { id });
+  };
+  // ---- The menu of a long press on an app (AppMenu.js) ----
+  // Here is what each row does, for every app there is. "My apps" shows the
+  // same menu and passes, in `own`, the rows that it does in its own way.
+  const [menuQr, setMenuQr] = useState(null); // the app whose QR code is shown
+  const openIpaPart = (id, part) => setIpaScreen({ partId: id, part });
+  const menuOf = (id, own = {}) => {
+    const c = fullConfigRef.current;
+    const isStart = c.startApp === id;
+    const start = () => setStartApp(isStart ? null : id);
+    if (id === SALARY_APP_ID)
+      return salaryMenu(
+        { isStart },
+        {
+          open: openSalary,
+          home: () => addToHomeFor(id),
+          widget: () => addAppWidget(id, tr("שכר")),
+          start,
+          settings: openSalarySettings,
+        },
+      );
+    if (String(id).startsWith("ipa-")) {
+      const app = ipaList.find((a) => `ipa-${a.id}` === id);
+      if (!app) return null;
+      return ipaMenu(app, {
+        open: () => openIpaApp(app),
+        home: () => addToHomeFor(id),
+        details: () => openIpaPart(app.id, "details"),
+        files: () => openIpaPart(app.id, "files"),
+        data: ipaExtras() ? () => openIpaPart(app.id, "data") : null,
+        export: ipaExtras() ? () => openIpaPart(app.id, "export") : null,
+        remove: () => confirmDeleteIpa(app, () => loadIpaApps().then(setIpaList)),
+      });
+    }
+    const app = findMiniApp(c, id);
+    if (!app) return null;
+    return appMenu(
+      app,
+      { isStart, onHome: isOnHomeScreen(id, c), storeOn: storeSettings(c).on },
+      {
+        open: () => openMiniAppById(id),
+        home: () => addToHomeFor(id),
+        widget: () => addAppWidget(id, app.name),
+        start,
+        edit: () => setMiniManager({ appId: id }),
+        rename: (name) => changeMiniApp(id, (a) => ({ ...a, name })),
+        update: () => setMiniManager({ appId: id, update: true }),
+        file: () => shareMiniAppFile(app).catch((e) => Alert.alert(tr("שגיאה"), String(e?.message || e))),
+        qr: () => setMenuQr(app),
+        store: () => setStoreOpen(app.store?.id ? { appId: app.store.id } : { tab: "mine" }),
+        remove: () => confirmDeleteApp(app, () => deleteMiniApp(id)),
+        ...own,
+      },
+    );
+  };
   const onHomeIconAdded = (id, iconB64) => {
     markOnHomeScreen(id);
     if (id === SALARY_APP_ID) return;
@@ -1526,16 +1601,9 @@ export default function App() {
                 onOpenSwitcher={() => setSwitcherOpen(true)}
                 // בית's own settings; the salary app's settings are inside it.
                 onOpenSettings={() => setBayitSettings(true)}
-                onAddToHome={(id) => addToHomeFor(id)}
+                menuOf={menuOf}
                 ipaApps={ipaTiles}
                 onOpenIpaApp={openIpaApp}
-                onIpaMore={(app) => setIpaScreen({ moreId: app.id })}
-                onSetStartApp={(id) =>
-                  updateFullConfig((c) => {
-                    const { startApp, ...rest } = c;
-                    return id ? { ...rest, startApp: id } : rest;
-                  })
-                }
               />
             ) : null}
             {/* Every open app the user built; only the one on screen shows. */}
@@ -1609,8 +1677,7 @@ export default function App() {
               }}
               onOpenSalarySettings={() => {
                 setBayitSettings(false);
-                openSalary();
-                setTimeout(() => setModals((m) => ({ ...m, settings: true })), 450);
+                openSalarySettings();
               }}
               onManageApps={() => {
                 setBayitSettings(false);
@@ -1678,8 +1745,9 @@ export default function App() {
               importUri={ipaScreen?.importUri}
               onImported={() => setIpaScreen((s) => (s ? { ...s, importUri: null } : s))}
               runId={ipaScreen?.runId}
-              moreId={ipaScreen?.moreId}
-              onRan={() => setIpaScreen((s) => (s ? { ...s, runId: null, moreId: null } : s))}
+              partId={ipaScreen?.partId}
+              part={ipaScreen?.part}
+              onRan={() => setIpaScreen((s) => (s ? { ...s, runId: null, partId: null } : s))}
               onChanged={setIpaList}
               onAddToHome={(app) => {
                 setIpaScreen(null);
@@ -1701,18 +1769,15 @@ export default function App() {
             <MiniAppsManager
               visible={!!miniManager}
               initialAppId={miniManager?.appId}
+              updateNow={!!miniManager?.update}
+              menuOf={menuOf}
               apps={miniApps}
               stores={fullConfig.miniAppData || {}}
               onClose={() => setMiniManager(null)}
               storeLink={storeLink}
               onSaveApp={(app) => updateFullConfig((c) => saveMiniApp(c, app))}
               onAddApps={(apps) => updateFullConfig((c) => apps.reduce((acc, a) => saveMiniApp(acc, a), c))}
-              onDeleteApp={(id) => {
-                const app = miniApps.find((a) => a.id === id);
-                quitApp(id);
-                updateFullConfig((c) => removeMiniApp(c, id));
-                deleteAppFiles(app || { id });
-              }}
+              onDeleteApp={deleteMiniApp}
               onClearStore={(id) => updateFullConfig((c) => setMiniAppStore(c, id, {}))}
               onOpenApp={(id) => {
                 setMiniManager(null);
@@ -1722,7 +1787,12 @@ export default function App() {
                 setMiniManager(null);
                 setMiniEditId(id);
               }}
+              onOpenStore={(to) => {
+                setMiniManager(null);
+                setTimeout(() => setStoreOpen(to), 450);
+              }}
             />
+            {menuQr ? <AppQrModal visible app={menuQr} onClose={() => setMenuQr(null)} /> : null}
             <AppFromLink
               link={appLockOn && locked ? null : addLink}
               onAdd={(app) => updateFullConfig((c) => saveMiniApp(c, app))}

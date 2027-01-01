@@ -72,7 +72,7 @@ Install a new version over the old one. Deleting Bayit deletes your apps and the
 
 Every app is a tile: **Pay** (the salary app) first, then your own apps, the store if you turned it on, and **My apps**, where you make and change them.
 
-- **Hold a tile** to put the app on the phone's home screen with [its own icon](docs/home-screen-icon.md), to add its widget, or to make Bayit open straight into it.
+- **Hold an app**, here or in **My apps**, for its menu: open it, put it on the phone's home screen with [its own icon](docs/home-screen-icon.md), add its widget, make Bayit open straight into it, edit, rename, update from a file, share, its place in the store, and delete. Every app has it, and nothing in the app's own code is needed for it.
 - **Inside an app**, the button at the top right goes home. Hold it to see the apps that are open.
 - **Apps stay open** just as you left them: up to four of your own, and the salary app.
 - **Downloads and updates** has a button at the top while something comes: progress, stop, try again. Bayit keeps working meanwhile.

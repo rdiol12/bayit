@@ -9,8 +9,8 @@
 export const RELEASE = {
   version: "2.1.3",
   notes: {
-    he: ["החיבור לחנות הוא חלק סגור: הוא לא מופיע בעורך הקוד, בחיפוש ובשיתוף של בית. כל שאר הקוד נשאר פתוח לשינוי", "לא צריך להתחבר שוב לחנות"],
-    en: ["The connection to the store is a closed part: it isn't in the code editor, its search or a shared copy of Bayit. All the rest stays open to change", "No need to sign in to the store again"],
+    he: ["לחיצה ארוכה על אפליקציה פותחת תפריט: הוספה למסך הבית, שינוי שם, עדכון מקובץ, שיתוף, מחיקה ועוד", "החיבור לחנות הוא חלק סגור: הוא לא מופיע בעורך הקוד, בחיפוש ובשיתוף של בית. כל שאר הקוד נשאר פתוח לשינוי", "לא צריך להתחבר שוב לחנות"],
+    en: ["Hold an app for a menu: add to the home screen, rename, update from a file, share, delete and more", "The connection to the store is a closed part: it isn't in the code editor, its search or a shared copy of Bayit. All the rest stays open to change", "No need to sign in to the store again"],
   },
   withoutBuild: false,
 };

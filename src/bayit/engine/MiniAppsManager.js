@@ -2,7 +2,7 @@
  * "My apps" (side menu): the mini apps users build with the engine.
  *
  * List: open an app, make a new one, or load app files (from Files, or
- *   shared by someone).
+ *   shared by someone). A long press on an app opens its menu (AppMenu.js).
  * One app: name, emoji and color; its design (colors, light/dark, font,
  *   text size, corners) and behavior; its screens (the layout editor);
  *   its code modules, each checked for syntax; its data; sharing; and
@@ -68,6 +68,7 @@ import AppWorkspace from "./editor/AppWorkspace.js";
 import { exampleReact } from "./blocks/reactApp.js";
 import { EXAMPLE_APPS } from "./examples.generated.js";
 import { useScriptHost } from "./scripts/ScriptHost.js";
+import AppMenu, { openMenuAt } from "../AppMenu.js";
 
 // ---------- small pieces ----------
 
@@ -906,6 +907,43 @@ const fontOf = (id) => {
   return (Platform.OS === "android" ? f.android : Platform.OS === "ios" ? f.ios : null) || undefined;
 };
 
+// ---------- an app in the list ----------
+
+/** Its page on a press, its menu on a long one. */
+function AppRow({ app, onPress, onMenu, onDelete, onOpen }) {
+  const icon = useRef(null);
+  const tile = <AppTile app={app} size={40} />;
+  const openMenu = () => openMenuAt(icon, (anchor) => onMenu(anchor, tile));
+  return (
+    <View style={[styles.row, styles.rowBorder]}>
+      <TouchableOpacity
+        style={styles.rowApp}
+        onPress={onPress}
+        onLongPress={openMenu}
+        delayLongPress={350}
+        accessibilityRole="button"
+        accessibilityActions={[{ name: "menu", label: t("תפריט") }]}
+        onAccessibilityAction={openMenu}
+        testID={`my-app-${app.id}`}
+      >
+        <View ref={icon} collapsable={false}>{tile}</View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.rowLabel} numberOfLines={1}>{app.name}</Text>
+          <Text style={styles.sub}>
+            {t("{0} מסכים · {1} מודולים", app.layout?.tabs?.length || 0, (app.modules || []).length)}
+          </Text>
+        </View>
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onDelete} hitSlop={8} accessibilityLabel={t("מחיקת האפליקציה")} style={{ marginHorizontal: 6 }}>
+        <Ionicons name="trash-outline" size={20} color={T.textMuted || "#8E8E93"} />
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onOpen} hitSlop={8} accessibilityLabel={t("פתיחה")}>
+        <Ionicons name="play-circle" size={30} color={app.color || T.accent} />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 // ---------- the sheet ----------
 
 export default function MiniAppsManager({
@@ -914,6 +952,9 @@ export default function MiniAppsManager({
   apps,
   stores,
   initialAppId,
+  updateNow, // open straight into "update from a file" of that app
+  menuOf, // (id, own) => what is in an app's menu (Bayit.js)
+  onOpenStore,
   onSaveApp,
   onDeleteApp,
   onClearStore,
@@ -929,6 +970,8 @@ export default function MiniAppsManager({
   const [draft, setDraft] = useState(null);
   const [homeFor, setHomeFor] = useState(null);
   const [message, setMessage] = useState(null);
+  const [menu, setMenu] = useState(null); // the menu of a long press, while it is open
+  const [qrFor, setQrFor] = useState(null); // an app shown as a QR code from that menu
   const saved = useMemo(() => (draft ? apps.find((a) => a.id === draft.id) : null), [apps, draft?.id]);
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved || null);
   // A download that ended meanwhile (jobs/) changed the app: the page goes on from there.
@@ -940,11 +983,16 @@ export default function MiniAppsManager({
   }, [version]);
 
   useEffect(() => {
-    if (!visible) return;
+    setMenu(null);
+    if (!visible) return undefined;
     setMessage(null);
     const a = initialAppId ? apps.find((x) => x.id === initialAppId) : null;
     setDraft(a ? JSON.parse(JSON.stringify(a)) : null);
-  }, [visible, initialAppId]);
+    if (!a || !updateNow) return undefined;
+    // The phone's file window comes up once this sheet is all the way up.
+    const timer = setTimeout(() => installFromFile(a), 700);
+    return () => clearTimeout(timer);
+  }, [visible, initialAppId, updateNow]);
   // The screens were edited elsewhere (layout editor): keep the draft's other edits.
   useEffect(() => {
     if (draft && saved && JSON.stringify(saved.layout) !== JSON.stringify(draft.layout)) {
@@ -1106,8 +1154,21 @@ export default function MiniAppsManager({
 
   const store = draft ? stores[draft.id] || {} : {};
 
+  // The same menu as on בית's home screen, with what this sheet does by itself.
+  const openMenu = (a) => (anchor, icon) => {
+    const what = menuOf?.(a.id, {
+      open: () => onOpenApp(a.id),
+      home: () => setHomeFor(a),
+      edit: () => setDraft(JSON.parse(JSON.stringify(a))),
+      update: () => installFromFile(a),
+      qr: () => setQrFor(a),
+      store: () => onOpenStore?.(a.store?.id ? { appId: a.store.id } : { tab: "mine" }),
+    });
+    if (what) setMenu({ key: a.id, anchor, icon, ...what });
+  };
+
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => leave(onClose)}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => (menu ? setMenu(null) : leave(onClose))}>
       <View style={[styles.sheet, { paddingBottom: insets.bottom }]}>
         <View style={styles.header}>
           <TouchableOpacity onPress={() => leave(onClose)} hitSlop={10}>
@@ -1185,25 +1246,14 @@ export default function MiniAppsManager({
             </Text>
             <View style={styles.card}>
               {apps.map((a) => (
-                <View key={a.id} style={[styles.row, styles.rowBorder]}>
-                  <AppTile app={a} size={40} />
-                  <TouchableOpacity
-                    style={{ flex: 1 }}
-                    onPress={() => setDraft(JSON.parse(JSON.stringify(a)))}
-                    onLongPress={() => confirmDeleteApp(a, () => onDeleteApp(a.id))}
-                  >
-                    <Text style={styles.rowLabel} numberOfLines={1}>{a.name}</Text>
-                    <Text style={styles.sub}>
-                      {t("{0} מסכים · {1} מודולים", a.layout?.tabs?.length || 0, (a.modules || []).length)}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => confirmDeleteApp(a, () => onDeleteApp(a.id))} hitSlop={8} accessibilityLabel={t("מחיקת האפליקציה")} style={{ marginHorizontal: 6 }}>
-                    <Ionicons name="trash-outline" size={20} color={T.textMuted || "#8E8E93"} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => onOpenApp(a.id)} hitSlop={8} accessibilityLabel={t("פתיחה")}>
-                    <Ionicons name="play-circle" size={30} color={a.color || T.accent} />
-                  </TouchableOpacity>
-                </View>
+                <AppRow
+                  key={a.id}
+                  app={a}
+                  onPress={() => setDraft(JSON.parse(JSON.stringify(a)))}
+                  onMenu={openMenu(a)}
+                  onDelete={() => confirmDeleteApp(a, () => onDeleteApp(a.id))}
+                  onOpen={() => onOpenApp(a.id)}
+                />
               ))}
               <Row icon="add-circle" label={t("אפליקציה חדשה")} onPress={() => newApp()} />
               <Row icon="logo-react" label={t("אפליקציה חדשה בקוד React")} onPress={() => newApp("jsx")} />
@@ -1232,7 +1282,9 @@ export default function MiniAppsManager({
             ) : null}
           </ScrollView>
         )}
+        <AppMenu menu={menu} onClose={() => setMenu(null)} edge={{ bottom: insets.bottom }} />
       </View>
+      {qrFor ? <AppQrModal visible app={qrFor} onClose={() => setQrFor(null)} /> : null}
       <AppScanModal
         visible={scanning}
         onClose={() => setScanning(false)}
@@ -1277,6 +1329,7 @@ const styles = themedStyles(() =>
     step: { fontSize: 13, color: T.text, textAlign: "right", lineHeight: 19 },
     mono: { fontFamily: Platform.OS === "android" ? "monospace" : "Menlo", fontSize: 12, textAlign: "left" },
     row: { flexDirection: "row-reverse", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 11, minHeight: 48 },
+    rowApp: { flex: 1, flexDirection: "row-reverse", alignItems: "center", gap: 10 },
     rowBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.border },
     rowLabel: { flex: 1, fontSize: 15, color: T.text, textAlign: "right" },
     sub: { fontSize: 12, color: T.textSecondary, textAlign: "right" },

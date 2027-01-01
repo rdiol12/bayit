@@ -17,6 +17,8 @@ import * as ImagePicker from "expo-image-picker";
 import Text from "../shared/i18n/Text";
 import Ionicons from "../shared/i18n/Ionicons";
 import { HomeBar } from "./engine/MiniAppScreen.js";
+import AppMenu, { openMenuAt } from "./AppMenu.js";
+import { ipaMenu } from "./appMenuItems.js";
 import { darkTheme as T, themedStyles } from "../shared/theme.js";
 import { t, appName } from "../shared/i18n";
 import IpaFiles from "./engine/IpaFiles.js";
@@ -258,7 +260,45 @@ function Signing({ onDone }) {
   );
 }
 
-export default function IpaApps({ visible, onClose, importUri, onImported, runId, moreId, onRan, onAddToHome, onChanged }) {
+/** Asks once, then deletes the app with its files and what it saved. */
+export const confirmDeleteIpa = (app, onDone) =>
+  Alert.alert(t("למחוק את {0}?", app.name), t("הקבצים והמידע שלה יימחקו."), [
+    { text: t("ביטול"), style: "cancel" },
+    { text: t("מחיקה"), style: "destructive", onPress: () => removeIpaApp(app).then(onDone) },
+  ]);
+
+/** An app in the list: runs on a press, opens its menu on a long one. */
+function AppRow({ app, status, last, onPress, onMenu, onFiles }) {
+  const icon = useRef(null);
+  const openMenu = () => openMenuAt(icon, (anchor) => onMenu(anchor, <AppIcon app={app} />));
+  return (
+    <TouchableOpacity
+      style={[styles.row, !last && styles.rowBorder]}
+      onPress={onPress}
+      onLongPress={openMenu}
+      delayLongPress={350}
+      accessibilityActions={[{ name: "menu", label: t("תפריט") }]}
+      onAccessibilityAction={openMenu}
+      testID={`ipa-app-${app.id}`}
+    >
+      <View ref={icon} collapsable={false}>
+        <AppIcon app={app} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.rowLabel} numberOfLines={1}>{app.name}</Text>
+        <View style={styles.statusRow}>
+          <Ionicons name={status.icon} size={13} color={status.color} />
+          <Text style={[styles.sub, { color: status.color }]}>{t(status.text)}</Text>
+        </View>
+      </View>
+      <TouchableOpacity onPress={onFiles} hitSlop={8}>
+        <Ionicons name="folder-open-outline" size={20} color={T.accent} />
+      </TouchableOpacity>
+    </TouchableOpacity>
+  );
+}
+
+export default function IpaApps({ visible, onClose, importUri, onImported, runId, partId, part, onRan, onAddToHome, onChanged }) {
   const insets = useSafeAreaInsets();
   const [apps, setApps] = useState([]);
   const [installed, setInstalled] = useState({});
@@ -268,6 +308,7 @@ export default function IpaApps({ visible, onClose, importUri, onImported, runId
   const [withExt, setWithExt] = useState(true);
   const [advanced, setAdvanced] = useState(false);
   const [details, setDetails] = useState(null);
+  const [menu, setMenu] = useState(null); // the menu of a long press, while it is open
 
   const reload = useCallback(async () => {
     const list = await loadIpaApps();
@@ -303,16 +344,21 @@ export default function IpaApps({ visible, onClose, importUri, onImported, runId
     }
   };
 
-  // Opened from its tile on בית's home screen (or its phone home screen icon).
+  // Opened from its tile on בית's home screen (or its phone home screen icon):
+  // the app itself, or one part of it that was chosen in the tile's menu.
   useEffect(() => {
-    if (!visible || !(runId || moreId)) return;
+    if (!visible || !(runId || partId)) return;
     reload().then(({ list, inst }) => {
-      const app = list.find((a) => a.id === (runId || moreId));
+      const app = list.find((a) => a.id === (runId || partId));
       onRan?.();
       if (app && runId) run(app, inst);
-      else if (app) menu(app);
+      // Once this sheet is up: the part opens over it.
+      else if (app) setTimeout(() => actsOf(app)[part]?.(), 500);
     });
-  }, [visible, runId, moreId]);
+  }, [visible, runId, partId]);
+  useEffect(() => {
+    if (!visible) setMenu(null);
+  }, [visible]);
 
   // Opened with an .ipa from Files / Safari ("Open in בית").
   useEffect(() => {
@@ -416,39 +462,33 @@ export default function IpaApps({ visible, onClose, importUri, onImported, runId
     ]);
   };
 
-  const menu = (app) => {
-    const extras = ipaExtras();
-    const back = app.backButton !== false;
-    Alert.alert(app.name, `${app.bundleId}\n${app.version ? `v${app.version} · ` : ""}${KIND[app.kind] || app.kind}`, [
-      { text: t("קבצים"), onPress: () => setFiles(app) },
-      { text: t("פרטים ואייקון"), onPress: () => setDetails(app) },
-      ...(onAddToHome ? [{ text: t("הוספה למסך הבית"), onPress: () => onAddToHome(app) }] : []),
-      ...(extras
-        ? [
-            { text: t("ייצוא כ-.ipa"), onPress: () => work(t("אורז…"), async () => shareFile(await exportIpa(app), "com.apple.itunes.ipa")) },
-            { text: t("המידע של האפליקציה"), onPress: () => dataMenu(app) },
-            ...(app.kind !== "web"
-              ? [{ text: back ? t("הסתרת כפתור החזרה") : t("הצגת כפתור החזרה"), onPress: () => updateIpaApp(app.id, { backButton: !back }).then(reload) }]
-              : []),
-          ]
-        : []),
-      {
-        text: t("מחיקה"),
-        style: "destructive",
-        onPress: () =>
-          Alert.alert(t("למחוק את {0}?", app.name), t("הקבצים והמידע שלה יימחקו."), [
-            { text: t("ביטול"), style: "cancel" },
-            { text: t("מחיקה"), style: "destructive", onPress: () => removeIpaApp(app).then(reload) },
-          ]),
-      },
-      { text: t("ביטול"), style: "cancel" },
-    ]);
-  };
+  // What can be done with an app, for its menu.
+  const actsOf = (app) => ({
+    open: () => run(app),
+    home: onAddToHome ? () => onAddToHome(app) : null,
+    details: () => setDetails(app),
+    files: () => setFiles(app),
+    ...(ipaExtras()
+      ? {
+          data: () => dataMenu(app),
+          export: () => work(t("אורז…"), async () => shareFile(await exportIpa(app), "com.apple.itunes.ipa")),
+          back: () => updateIpaApp(app.id, { backButton: app.backButton === false }).then(reload),
+        }
+      : {}),
+    remove: () => confirmDeleteIpa(app, reload),
+  });
+  const openMenu = (app) => (anchor, icon) =>
+    setMenu({
+      key: app.id,
+      anchor,
+      icon,
+      ...ipaMenu(app, actsOf(app), `${app.bundleId}${app.version ? ` · v${app.version}` : ""} · ${KIND[app.kind] || app.kind}`),
+    });
 
   const needInstall = nativeApps(apps).some((a) => appStatus(a, installed) !== "ready");
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => (menu ? setMenu(null) : onClose())}>
       <View style={[styles.sheet, { paddingBottom: insets.bottom }]} testID="ipa-apps">
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} hitSlop={10} style={{ width: 60 }}>
@@ -475,24 +515,17 @@ export default function IpaApps({ visible, onClose, importUri, onImported, runId
 
             {apps.length ? (
               <View style={styles.card}>
-                {apps.map((app, i) => {
-                  const st = STATUS[appStatus(app, installed)];
-                  return (
-                    <TouchableOpacity key={app.id} style={[styles.row, i < apps.length - 1 && styles.rowBorder]} onPress={() => run(app)} onLongPress={() => menu(app)}>
-                      <AppIcon app={app} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.rowLabel} numberOfLines={1}>{app.name}</Text>
-                        <View style={styles.statusRow}>
-                          <Ionicons name={st.icon} size={13} color={st.color} />
-                          <Text style={[styles.sub, { color: st.color }]}>{t(st.text)}</Text>
-                        </View>
-                      </View>
-                      <TouchableOpacity onPress={() => setFiles(app)} hitSlop={8}>
-                        <Ionicons name="folder-open-outline" size={20} color={T.accent} />
-                      </TouchableOpacity>
-                    </TouchableOpacity>
-                  );
-                })}
+                {apps.map((app, i) => (
+                  <AppRow
+                    key={app.id}
+                    app={app}
+                    status={STATUS[appStatus(app, installed)]}
+                    last={i === apps.length - 1}
+                    onPress={() => run(app)}
+                    onMenu={openMenu(app)}
+                    onFiles={() => setFiles(app)}
+                  />
+                ))}
               </View>
             ) : (
               <TouchableOpacity style={[styles.card, styles.empty]} onPress={pick}>
@@ -538,6 +571,7 @@ export default function IpaApps({ visible, onClose, importUri, onImported, runId
           onClose={() => setFiles(null)}
           onChanged={() => files && refreshIpaApp(files).then(reload)}
         />
+        <AppMenu menu={menu} onClose={() => setMenu(null)} edge={{ bottom: insets.bottom }} />
         {web ? <WebRunner app={web} onClose={() => setWeb(null)} /> : null}
         {details ? (
           <Details

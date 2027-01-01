@@ -6,6 +6,10 @@ so a change reaches the phone in the first build made after it merged.
 
 ## January 1, 2027
 
+### One menu for every app
+- Holding an app opens a menu beside it, the same on בית's home screen and in האפליקציות שלי: open, add to the phone's home screen, widget, open when בית starts, edit, rename, update from a file, share as a file or a QR code, its page in the store or a way to upload it, and delete. Every app has it, old and new, and the salary app and .ipa apps have the rows that fit them
+- Deleting asks first, as before, and says what goes with the app. In האפליקציות שלי a long press used to go straight to that question
+
 ### The connection to the store is a closed part
 - The part of בית that talks to the store (signing in, sending and bringing apps, updates) comes ready-made. It isn't shown in the code editor, in its search or in a shared copy, and can't be changed there. Everything else in בית stays open to change
 - A copy of בית that somebody shares works with the connection that is already on the phone that loads it. A phone with an older בית updates first

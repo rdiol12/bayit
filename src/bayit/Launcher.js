@@ -2,12 +2,12 @@
  * The home screen of בית (Bayit), the main app: every app it runs, as
  * tiles. Salary is the first app; the apps the user built follow.
  *
- * Tap a tile to open the app. Long-press a tile for its menu: add it to
- * the phone's home screen, or have Bayit open straight into it at launch
- * (fullConfig.startApp), or go back to opening on this screen.
+ * Tap a tile to open the app. Long-press a tile for its menu (AppMenu.js):
+ * the phone's home screen, editing, sharing, deleting and the rest. Bayit.js
+ * says what each app's menu has.
  */
-import React from "react";
-import { View, ScrollView, TouchableOpacity, StyleSheet, Alert, Image, Platform } from "react-native";
+import React, { useRef, useState } from "react";
+import { View, ScrollView, TouchableOpacity, StyleSheet, Image } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import Text from "../shared/i18n/Text";
@@ -16,7 +16,7 @@ import { darkTheme as T, themedStyles } from "../shared/theme.js";
 import { t, appName } from "../shared/i18n";
 import { SALARY_ICON_URI } from "../apps/salary/salaryIcon.js";
 import { JobsButton, JobsStrip } from "./jobs/JobsScreen.js";
-import { canPinAppWidget, pinAppWidget } from "../shared/widgetBridge.js";
+import AppMenu, { openMenuAt } from "./AppMenu.js";
 
 /** The app id of the salary app, for fullConfig.startApp. */
 export const SALARY_APP_ID = "salary";
@@ -29,7 +29,9 @@ const tap = () => {
   }
 };
 
-function Tile({ label, sub, badge, count, isStart, onPress, onLongPress, children, testID }) {
+function Tile({ label, sub, badge, count, isStart, onPress, onMenu, children, testID }) {
+  const icon = useRef(null);
+  const openMenu = onMenu ? () => openMenuAt(icon, (anchor) => onMenu(anchor, children)) : undefined;
   return (
     <TouchableOpacity
       style={styles.tile}
@@ -38,13 +40,15 @@ function Tile({ label, sub, badge, count, isStart, onPress, onLongPress, childre
         tap();
         onPress();
       }}
-      onLongPress={onLongPress}
-      delayLongPress={400}
+      onLongPress={openMenu}
+      delayLongPress={350}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityActions={openMenu ? [{ name: "menu", label: t("תפריט") }] : undefined}
+      onAccessibilityAction={openMenu}
       testID={testID}
     >
-      <View style={styles.iconWrap}>
+      <View ref={icon} collapsable={false} style={styles.iconWrap}>
         {children}
         {badge ? <View style={styles.badge} /> : null}
         {/* The app's own number (api.badge.set), like a phone app's red badge. */}
@@ -82,11 +86,9 @@ export default function Launcher({
   onOpenApp,
   onManageApps,
   onOpenSettings,
-  onSetStartApp,
-  onAddToHome,
+  menuOf, // (id) => what is in an app's menu (appMenuItems.js)
   ipaApps = [],
   onOpenIpaApp,
-  onIpaMore,
   openCount = 0,
   onOpenSwitcher,
   onOpenStore, // only while the store is turned on
@@ -96,41 +98,15 @@ export default function Launcher({
 }) {
   const insets = useSafeAreaInsets();
 
-  // Long-press: the tile's menu. Add it to the phone's home screen, or
-  // open it (or stop opening it) when Bayit starts.
-  // An app's own home screen widget (every app has one: an app that
-  // didn't make its own gets its icon and name). On Android the launcher adds it already
-  // showing this app; on iPhone it is in the phone's widget list.
-  const addWidget = (id, name) => {
-    if (canPinAppWidget() && pinAppWidget(id)) return;
-    Alert.alert(
-      t("ווידג׳ט של {0}", name),
-      Platform.OS === "ios"
-        ? t("לוחצים לחיצה ארוכה על מסך הבית ← עריכה ← הוספת ווידג׳ט ← {0}. שם מופיע \"{1}\", או \"אפליקציות בית\" ובוחרים בו את {1}.", appName(), name)
-        : t("לוחצים לחיצה ארוכה על מסך הבית ← ווידג׳טים ← {0} ← \"אפליקציות בית\", ובוחרים את {1}.", appName(), name),
-    );
-  };
-
-  const showMenu = (id, name, hasWidget) => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch (e) {
-      // no haptics (web)
-    }
-    const isStart = startApp === id;
-    Alert.alert(
-      name,
-      isStart ? t("האפליקציה {0} נפתחת עכשיו ישר כש{1} נפתח.", name, appName()) : undefined,
-      [
-        { text: t("הוספה למסך הבית"), onPress: () => onAddToHome?.(id) },
-        ...(hasWidget ? [{ text: t("הוספת ווידג׳ט"), onPress: () => addWidget(id, name) }] : []),
-        isStart
-          ? { text: t("לפתוח במסך הבית"), onPress: () => onSetStartApp(null) }
-          : { text: t("לפתוח ישר כש{0} נפתח", appName()), onPress: () => onSetStartApp(id) },
-        { text: t("ביטול"), style: "cancel" },
-      ],
-    );
-  };
+  // Long-press: the app's menu (AppMenu.js), from where its tile is.
+  const [menu, setMenu] = useState(null);
+  const openMenu = (id) =>
+    menuOf
+      ? (anchor, icon) => {
+          const what = menuOf(id);
+          if (what) setMenu({ key: id, anchor, icon, ...what });
+        }
+      : undefined;
 
   return (
     <View
@@ -190,7 +166,7 @@ export default function Launcher({
           badge={clockedIn}
           isStart={startApp === SALARY_APP_ID}
           onPress={onOpenSalary}
-          onLongPress={() => showMenu(SALARY_APP_ID, t("שכר"), true)}
+          onMenu={openMenu(SALARY_APP_ID)}
           testID="bayit-tile-salary"
         >
           {/* The salary app's own icon (bundled with it, src/apps/salary/assets). */}
@@ -206,7 +182,7 @@ export default function Launcher({
             isStart={startApp === app.id}
             count={app.badge || 0}
             onPress={() => onOpenApp(app.id)}
-            onLongPress={() => showMenu(app.id, app.name || t("אפליקציה"), true)}
+            onMenu={openMenu(app.id)}
           >
             <View style={[styles.icon, { backgroundColor: app.color || T.accent }]}>
               <Text style={styles.emoji}>{app.emoji || "📱"}</Text>
@@ -220,18 +196,7 @@ export default function Launcher({
             key={`ipa-${app.id}`}
             label={app.name || t("אפליקציה")}
             onPress={() => onOpenIpaApp?.(app)}
-            onLongPress={() => {
-              try {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              } catch (e) {
-                // no haptics (web)
-              }
-              Alert.alert(app.name, undefined, [
-                { text: t("הוספה למסך הבית"), onPress: () => onAddToHome?.(`ipa-${app.id}`) },
-                { text: t("קבצים, פרטים ועוד"), onPress: () => onIpaMore?.(app) },
-                { text: t("ביטול"), style: "cancel" },
-              ]);
-            }}
+            onMenu={openMenu(`ipa-${app.id}`)}
             testID={`bayit-tile-ipa-${app.id}`}
           >
             {app.icon && app.iconUri ? (
@@ -261,6 +226,7 @@ export default function Launcher({
         </Tile>
       </ScrollView>
 
+      <AppMenu menu={menu} onClose={() => setMenu(null)} edge={insets} />
     </View>
   );
 }

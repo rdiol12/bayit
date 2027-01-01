@@ -1316,9 +1316,7 @@ export default {
   "אין אפליקציה בשם {0}": "There is no app named {0}",
   "נתוני המשכורת לא זמינים כאן": "Salary values aren't available here",
   // Bayit's home screen
-  "האפליקציה {0} נפתחת עכשיו ישר כש{1} נפתח.": "{0} now opens right away when {1} opens.",
   "לפתוח את {0} ישר כש{1} נפתח?": "Open {0} right away when {1} opens?",
-  "לפתוח במסך הבית": "Open on the home screen",
   "כן, לפתוח ישר": "Yes, open it right away",
   "כל האפליקציות שלך במקום אחד": "All your apps in one place",
   // The open apps switcher (src/bayit/OpenApps.js).
@@ -1330,7 +1328,7 @@ export default {
   "מחליקים כרטיס למעלה כדי לסגור אותו": "Swipe a card up to close it",
   "אפליקציה": "App",
   "חדשה או עריכה": "New or edit",
-  "לפתוח ישר כש{0} נפתח": "Open it right away when {0} opens",
+  "לפתוח ישר כש{0} נפתח": "Open when {0} starts",
   "להוסיף את {0} למסך הבית?": "Add {0} to the home screen?",
   "אייקון במסך הבית של הטלפון יפתח את {0} ישר.": "An icon on your phone's home screen will open {0} directly.",
   // Bayit's own settings
@@ -1559,7 +1557,6 @@ export default {
   "פרטי האפליקציה": "App details",
   "פרטים ואייקון": "Details and icon",
   "צריך בדיוק {0} בתים בהקסה (למשל 4f 6b)": "Exactly {0} bytes in hex are needed (e.g. 4f 6b)",
-  "קבצים, פרטים ועוד": "Files, details and more",
   "תצוגה רגילה": "Normal view",
   "הכפתור מעתיק את הקישור ופותח קיצור חדש באפליקציית קיצורים.": "The button copies the link and opens a new shortcut in the Shortcuts app.",
   "מקישים \"הוספת פעולה\", מחפשים \"פתיחת URL\" ומדביקים את הקישור במקום \"URL\".": "Tap \"Add Action\", search for \"Open URLs\" and paste the link in place of \"URL\".",
@@ -2158,4 +2155,9 @@ export default {
   "מוכן. שום דבר לא הוחלף עדיין.": "Ready. Nothing was replaced yet.",
   "המשך": "Continue",
   "שיניתם את הקוד שלה בטלפון, והעדכון יחליף אותו.": "You changed its code on this phone, and the update will replace it.",
+  "שינוי שם": "Rename",
+  "עדכון מקובץ": "Update from a file",
+  "השם שמתחת לאייקון במסך הבית של הטלפון לא ישתנה.": "The name under its icon on the phone's home screen won't change.",
+  "חלק מ{0}": "Part of {0}",
+  "אפליקציית iPhone": "iPhone app",
 };
