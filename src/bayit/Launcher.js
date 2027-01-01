@@ -15,6 +15,7 @@ import Ionicons from "../shared/i18n/Ionicons";
 import { darkTheme as T, themedStyles } from "../shared/theme.js";
 import { t, appName } from "../shared/i18n";
 import { SALARY_ICON_URI } from "../apps/salary/salaryIcon.js";
+import { JobsButton, JobsStrip } from "./jobs/JobsScreen.js";
 import { canPinAppWidget, pinAppWidget } from "../shared/widgetBridge.js";
 
 /** The app id of the salary app, for fullConfig.startApp. */
@@ -89,6 +90,7 @@ export default function Launcher({
   openCount = 0,
   onOpenSwitcher,
   onOpenStore, // only while the store is turned on
+  onOpenJobs,
 }) {
   const insets = useSafeAreaInsets();
 
@@ -138,6 +140,8 @@ export default function Launcher({
           <Text style={styles.title}>{appName()}</Text>
           <Text style={styles.subtitle}>{t("כל האפליקציות שלך במקום אחד")}</Text>
         </View>
+        {/* Downloads and updates: here while there are any. */}
+        <JobsButton onPress={onOpenJobs} style={styles.headerBtn} />
         {/* The apps open now (OpenApps.js): switch between them or close them. */}
         {onOpenSwitcher ? (
           <TouchableOpacity
@@ -168,6 +172,7 @@ export default function Launcher({
         </TouchableOpacity>
       </View>
 
+      <JobsStrip onPress={onOpenJobs} style={{ marginHorizontal: 20, marginBottom: 4 }} />
       <ScrollView contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 32 }]}>
         <Tile
           label={t("שכר")}

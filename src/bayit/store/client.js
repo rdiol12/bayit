@@ -54,6 +54,7 @@ export class StoreError extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
+    this.offline = code === "offline" || code === "busy"; // worth another try as it is (jobs/pace.js)
   }
 }
 
@@ -126,11 +127,30 @@ const words = {
 };
 const errorOf = (code, detail) => new StoreError(code, `${(words[code] || (() => t("משהו השתבש בחנות. אפשר לנסות שוב.")))(String(detail || ""))}${detail && (code === "unknown_part" || code === "bad_app") ? ` (${String(detail).slice(0, 60)})` : ""}`);
 
+/** An answer that says how much of it came: onBytes(done, total), total null when the store doesn't say. */
+const readWithProgress = (url, { method, headers, body, signal }, onBytes) =>
+  new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    const stop = () => x.abort();
+    const end = (fn, v) => {
+      signal.removeEventListener?.("abort", stop);
+      fn(v);
+    };
+    x.open(method, url);
+    x.withCredentials = false;
+    Object.entries(headers).forEach(([k, v]) => x.setRequestHeader(k, v));
+    x.onprogress = (e) => onBytes(e.loaded, e.lengthComputable && e.total > 0 ? e.total : null);
+    x.onload = () => end(resolve, { res: { url: x.responseURL, status: x.status, ok: x.status >= 200 && x.status < 300 }, text: x.responseText });
+    x.onerror = x.ontimeout = x.onabort = () => end(reject, new Error("network"));
+    signal.addEventListener?.("abort", stop);
+    x.send(body);
+  });
+
 /**
  * One request. path starts with "/v1/". With a body it is a POST. Resolves
  * with the answer; rejects with a StoreError whose message can be shown.
  */
-export async function ask(address, path, { body, token, seconds = 20, signal } = {}) {
+export async function ask(address, path, { body, token, seconds = 20, signal, onBytes = null } = {}) {
   if (!address) throw errorOf("not_a_store");
   const base = `https://${address}`;
   const sent = body === undefined ? undefined : JSON.stringify(body);
@@ -142,14 +162,18 @@ export async function ask(address, path, { body, token, seconds = 20, signal } =
   let res;
   let text;
   try {
-    res = await fetch(base + path, {
+    const request = {
       method: body === undefined ? "GET" : "POST",
       headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: sent,
       credentials: "omit",
       signal: ctrl.signal,
-    });
-    text = await res.text();
+    };
+    if (onBytes && typeof XMLHttpRequest === "function") ({ res, text } = await readWithProgress(base + path, request, onBytes));
+    else {
+      res = await fetch(base + path, request);
+      text = await res.text();
+    }
   } catch {
     throw errorOf("offline");
   } finally {

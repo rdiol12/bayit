@@ -75,6 +75,7 @@ Every app is a tile: **Pay** (the salary app) first, then your own apps, the sto
 - **Hold a tile** to put the app on the phone's home screen with [its own icon](docs/home-screen-icon.md), to add its widget, or to make Bayit open straight into it.
 - **Inside an app**, the button at the top right goes home. Hold it to see the apps that are open.
 - **Apps stay open** just as you left them: up to four of your own, and the salary app.
+- **Downloads and updates** has a button at the top while something comes: progress, stop, try again. Bayit keeps working meanwhile.
 - **The gear** opens Bayit's settings: colors, language, what opens first, the store and Bayit's own code.
 
 <table>

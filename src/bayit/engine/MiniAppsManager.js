@@ -38,6 +38,7 @@ import { FONTS, THEME_COLORS, cleanTheme, themeOverrideOf } from "./miniAppTheme
 import { shareMiniAppFile, pickTextFiles, MINI_APPS_DIR } from "./miniAppFiles.js";
 import { importPicked, leftOut } from "./importPicked.js";
 import PackagesCard from "./PackagesCard.js";
+import { PACKAGE_FIELDS } from "./appInstall.js";
 import { APP_PERMISSIONS } from "./phoneKit.js";
 import { STARTERS } from "./scripts/langs/starters.js";
 import { pluginsSupported, pluginsUnsupportedReason, listPlugins, installPluginFile, removePlugin, pluginSignature, loadPlugin, callPlugin } from "./native/pluginStore.js";
@@ -930,6 +931,13 @@ export default function MiniAppsManager({
   const [message, setMessage] = useState(null);
   const saved = useMemo(() => (draft ? apps.find((a) => a.id === draft.id) : null), [apps, draft?.id]);
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved || null);
+  // A download that ended meanwhile (jobs/) changed the app: the page goes on from there.
+  const version = `${saved?.store?.version || ""}:${saved?.packagesAt || ""}`;
+  useEffect(() => {
+    if (!draft || !saved) return;
+    if (saved.store?.version !== draft.store?.version) setDraft(saved);
+    else if (saved.packagesAt !== draft.packagesAt) setDraft((d) => ({ ...d, ...Object.fromEntries(PACKAGE_FIELDS.filter((k) => saved[k] !== d[k]).map((k) => [k, saved[k]])) }));
+  }, [version]);
 
   useEffect(() => {
     if (!visible) return;
@@ -1004,11 +1012,12 @@ export default function MiniAppsManager({
     setMessage(null);
     let picked;
     try {
-      picked = await pickTextFiles();
+      picked = await pickTextFiles(() => setMessage(t("קורא את הקבצים…")));
     } catch (e) {
       setMessage({ error: true, text: String(e?.message || e) });
       return;
     }
+    setMessage(null);
     if (!picked.length) return;
     const { apps: added, modules, problems } = importPicked(picked, { intoApp: !!draft });
     let modulesAdded = 0;
@@ -1044,10 +1053,12 @@ export default function MiniAppsManager({
     const fail = (text) => Alert.alert(t("העדכון לא הותקן"), text);
     let picked;
     try {
-      picked = await pickTextFiles();
+      picked = await pickTextFiles(() => setMessage(t("קורא את הקבצים…")));
     } catch (e) {
+      setMessage(null);
       return fail(String(e?.message || e));
     }
+    setMessage(null);
     if (!picked.length) return;
     const plan = planAppUpdate(base, picked.flatMap((f) => (f.zip ? f.files : [f])), { isKnownType: isKnownBlockType });
     if (plan.problem) return fail(t(plan.problem));
@@ -1224,10 +1235,6 @@ export default function MiniAppsManager({
       </View>
       <AppScanModal
         visible={scanning}
-        onAdd={(app) => {
-          onAddApps([app]);
-          setMessage(t("נטענה האפליקציה {0}", app.name));
-        }}
         onClose={() => setScanning(false)}
         onOpenApp={onOpenApp}
         storeLink={storeLink}

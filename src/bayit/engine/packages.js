@@ -23,11 +23,16 @@
  *             package changes for browsers and phones (false: an empty module)
  *   use       { name: key }: which version of a package this one was given
  * This file is pure (no React Native), so it is easy to test.
+ *
+ * Opening a package is long work for a phone (date-fns is 20 MB open), so it
+ * is done in small pieces: the functions that end in Steps, and the `pace`
+ * that the installing functions take (jobs/pace.js).
  */
-import { gunzipSync, strFromU8 } from "fflate";
+import { Gunzip, strFromU8 } from "fflate";
 import { t } from "../../shared/i18n/index.js";
 import { PHONE_KIT } from "./phoneKitNames.js";
 import { checkHash, toBase64 } from "./hash.js";
+import { finish, spread, stopsAll } from "../jobs/pace.js";
 
 // Packages Bayit already gives every app: never downloaded. The second part
 // has native code, and Bayit has a version of its own (scripts/langs/phoneKit.js).
@@ -148,20 +153,52 @@ export function pickVersion(meta, range) {
 }
 
 // ---- the .tgz ----
+const ZIPPED_PIECE = 16 * 1024;
+/** What a .gz holds. */
+export function* gunzipSteps(bytes) {
+  const zip = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const n = zip.length;
+  // Its last four bytes say how long it is open: one place for all of it, when that is believable.
+  const said = n > 18 ? (zip[n - 4] | (zip[n - 3] << 8) | (zip[n - 2] << 16) | (zip[n - 1] << 24)) >>> 0 : 0;
+  let out = new Uint8Array(said > n * 1100 ? n * 4 : said);
+  let size = 0;
+  const open = new Gunzip((piece) => {
+    if (size + piece.length > out.length) {
+      const more = new Uint8Array(Math.max(out.length * 2, size + piece.length));
+      more.set(out.subarray(0, size));
+      out = more;
+    }
+    out.set(piece, size);
+    size += piece.length;
+  });
+  for (let at = 0; at < n || !at; at += ZIPPED_PIECE) {
+    open.push(zip.subarray(at, at + ZIPPED_PIECE), at + ZIPPED_PIECE >= n);
+    yield;
+  }
+  return out.subarray(0, size);
+}
+
 /** { path: Uint8Array } of the files in a .tgz, without the top folder ("package/"). */
-export function untgz(bytes) {
+export function* untgzSteps(bytes) {
   let tar;
   try {
-    tar = gunzipSync(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    tar = yield* gunzipSteps(bytes);
+    if (!tar.length) throw new Error("empty");
   } catch (e) {
     throw new PackageError(t("זה לא קובץ חבילה (.tgz)"));
   }
   const out = {};
   let longName = null;
+  let count = 0;
   for (let off = 0; off + 512 <= tar.length; ) {
+    if (++count % 64 === 0) yield;
     const head = tar.subarray(off, off + 512);
-    if (head.every((b) => b === 0)) break;
-    const str = (a, b) => strFromU8(head.subarray(a, b)).replace(/\0.*$/s, "");
+    if (head[0] === 0 && head.every((b) => b === 0)) break;
+    const str = (a, b) => {
+      let end = a;
+      while (end < b && head[end]) end++;
+      return strFromU8(head.subarray(a, end));
+    };
     let name = str(0, 100);
     const prefix = str(345, 500);
     if (prefix) name = `${prefix}/${name}`;
@@ -178,6 +215,22 @@ export function untgz(bytes) {
   }
   return out;
 }
+export const untgz = (bytes) => finish(untgzSteps(bytes));
+
+const TEXT_PIECE = 48 * 1024;
+/** Bytes as text, a piece at a time: no letter is cut in two. */
+export function* textSteps(bytes) {
+  if (typeof bytes === "string") return bytes;
+  const parts = [];
+  for (let at = 0; at < bytes.length; ) {
+    let end = Math.min(at + TEXT_PIECE, bytes.length);
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end++;
+    parts.push(strFromU8(bytes.subarray(at, end)));
+    at = end;
+    yield;
+  }
+  return parts.join("");
+}
 
 /** Does the package bring native code? It would need a new build. (Its examples and tests don't count.) */
 export const hasNativeCode = (paths) =>
@@ -193,6 +246,7 @@ const OWN_PODS = /^(Expo$|ExpoModulesCore$|ExpoModulesTestCore$|React|RCT|Yoga|h
 const APPLE = /^(ExpoModulesCore|Expo|React|React_\w+|RCT\w*|Foundation|UIKit|SwiftUI|Combine|CoreGraphics|CoreLocation|CoreTelephony|CoreMotion|CoreBluetooth|CoreMedia|CoreImage|CoreText|CoreServices|CoreData|CoreML|CoreNFC|CoreHaptics|CoreVideo|CoreAudio|CoreAudioKit|CoreSpotlight|MobileCoreServices|UniformTypeIdentifiers|AVFoundation|AVFAudio|AVKit|AudioToolbox|Accelerate|ActivityKit|AdSupport|AdServices|AppIntents|AppTrackingTransparency|AuthenticationServices|BackgroundTasks|CallKit|CarPlay|Charts|ClassKit|CloudKit|CommonCrypto|Contacts|ContactsUI|CryptoKit|Darwin|DeclaredAgeRange|DeviceActivity|DeviceCheck|Dispatch|EventKit|EventKitUI|ExternalAccessory|FamilyControls|GameController|GameKit|HealthKit|HealthKitUI|HomeKit|ImageIO|Intents|IntentsUI|JavaScriptCore|LinkPresentation|LocalAuthentication|ManagedSettings|MapKit|MediaPlayer|MessageUI|Metal|MetalKit|MultipeerConnectivity|MusicKit|NaturalLanguage|NearbyInteraction|Network|NetworkExtension|ObjectiveC|os|OSLog|PassKit|PDFKit|PencilKit|Photos|PhotosUI|PushKit|QuartzCore|QuickLook|QuickLookThumbnailing|RealityKit|ReplayKit|SafariServices|ScreenTime|Security|SensorKit|ShazamKit|Social|SoundAnalysis|Speech|SpriteKit|StoreKit|Swift|Symbols|SystemConfiguration|TipKit|Translation|UserNotifications|UserNotificationsUI|VideoToolbox|Vision|VisionKit|WatchConnectivity|WeatherKit|WebKit|WidgetKit|WorkoutKit|XCTest)$/;
 const ASIDE = /(^|\/)(examples?|demos?|samples?|tests?|__tests__|\w*Tests|docs|playground|fixtures|macos|osx|windows|tvos|watchos|Pods|node_modules)([-_ ][^/]*)?\//i;
 const CPP = /\bnamespace\s+\w+|\bstd::|\bjsi::|\btemplate\s*</;
+const MAX_OWN_CODE = 1536 * 1024;
 /** The text without its View(...) { } parts, which the phone would have to draw. */
 const noViews = (s) => {
   let out = s;
@@ -208,7 +262,7 @@ const noViews = (s) => {
  * (scripts/langs/objcRuntime.js): it needs no library from elsewhere, and its
  * modules are written in Objective-C. Returns { path: text } or null.
  */
-export function objcSourceOf(rawFiles) {
+export function* objcSourceSteps(rawFiles) {
   const read = (p) => (typeof rawFiles[p] === "string" ? rawFiles[p] : strFromU8(rawFiles[p]));
   const paths = Object.keys(rawFiles).filter((p) => !ASIDE.test(p));
   for (const p of paths.filter((x) => /\.podspec$/.test(x))) {
@@ -217,15 +271,28 @@ export function objcSourceOf(rawFiles) {
   }
   const out = {};
   let size = 0;
-  for (const p of paths) if (/\.(h|m|mm|swift)$/.test(p) && !/^(android|cpp|windows|macos)\/|(^|\/)spm-\w+\/.*\.swift$|(^|\/)Package(@[\w.-]+)?\.swift$/.test(p)) size += (out[p] = read(p)).length;
-  const code = Object.entries(out).filter(([p, s]) => /\.mm?$/.test(p) && !CPP.test(s.replace(/#\s*if(def)?\s+RCT_NEW_ARCH_ENABLED[\s\S]*?#\s*(else|endif)|-\s*\(std::shared_ptr<[\s\S]*?\n\}/g, "")));
+  for (const p of paths) if (/\.(h|m|mm|swift)$/.test(p) && !/^(android|cpp|windows|macos)\/|(^|\/)spm-\w+\/.*\.swift$|(^|\/)Package(@[\w.-]+)?\.swift$/.test(p)) {
+    size += (out[p] = read(p)).length;
+    // More than a phone should read in one go: no need to look at the rest.
+    if (size > MAX_OWN_CODE) return null;
+    yield;
+  }
+  const code = [];
+  for (const [p, s] of Object.entries(out)) {
+    if (/\.mm?$/.test(p) && !CPP.test(s.replace(/#\s*if(def)?\s+RCT_NEW_ARCH_ENABLED[\s\S]*?#\s*(else|endif)|-\s*\(std::shared_ptr<[\s\S]*?\n\}/g, ""))) code.push([p, s]);
+    yield;
+  }
   const swift = Object.entries(out).filter(([p]) => /\.swift$/.test(p)).map(([, s]) => s);
-  for (const s of swift) for (const m of s.matchAll(/^\s*(?:@[\w()]+\s+|(?:public|internal|private|fileprivate|package)\s+)*import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)/gm)) if (!APPLE.test(m[1]) && !paths.some((p) => p.split(/[/.]/).includes(m[1]) || /\.podspec$/.test(p) && read(p).includes(`module_name = '${m[1]}'`))) return null; // (a part of its own is fine)
+  for (const s of swift) {
+    yield;
+    for (const m of s.matchAll(/^\s*(?:@[\w()]+\s+|(?:public|internal|private|fileprivate|package)\s+)*import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)/gm)) if (!APPLE.test(m[1]) && !paths.some((p) => p.split(/[/.]/).includes(m[1]) || /\.podspec$/.test(p) && read(p).includes(`module_name = '${m[1]}'`))) return null; // (a part of its own is fine)
+  }
   // Somebody has to give JavaScript something: React Native's modules, or Expo's that are more than a view.
   const gives = code.some(([, s]) => /\bRCT_EXPORT_MODULE\b/.test(s) || (swift.length > 0 && /\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(s))) || swift.some((s) => /\bModuleDefinition\b/.test(s) && (noViews(s).match(/\b(Async)?Function\s*\(/g) || []).length > (/\bView\s*\(/.test(s) ? 2 : 0));
-  if (size > 1536 * 1024 || !gives || code.some(([, s]) => /\bEX_(EXPORT|REGISTER)_(MODULE|SINGLETON_MODULE|EXPORTED_MODULE)\b/.test(s)) || (!swift.length && code.some(([, s]) => /\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(s)))) return null;
+  if (!gives || code.some(([, s]) => /\bEX_(EXPORT|REGISTER)_(MODULE|SINGLETON_MODULE|EXPORTED_MODULE)\b/.test(s)) || (!swift.length && code.some(([, s]) => /\bRCT_EXTERN_(REMAP_)?MODULE\b/.test(s)))) return null;
   return out;
 }
+export const objcSourceOf = (rawFiles) => finish(objcSourceSteps(rawFiles));
 
 // ---- resolving inside a package (the sandbox follows `entries` and `links`) ----
 // Read in the order the package wrote them, except that "require" goes before "import".
@@ -366,17 +433,25 @@ function swapper(pj, files) {
 }
 
 /** What a file imports or requires (static strings only). */
-export function specifiersIn(code) {
+export function* specifierSteps(code) {
   const out = new Set();
   const re = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(["'])([^"'\n]+)\1/g;
-  let m;
-  while ((m = re.exec(code))) out.add(m[2]);
+  for (let at = 0; at < code.length || !at; at += READ_PIECE) {
+    // One letter from before (a word that began there isn't a new one), and room for an import that crosses the end.
+    const from = Math.max(0, at - 1);
+    const part = code.length <= READ_PIECE ? code : code.slice(from, at + READ_PIECE + 1000);
+    re.lastIndex = 0;
+    for (let m = re.exec(part); m && (part === code || from + m.index < at + READ_PIECE); m = re.exec(part)) if (from + m.index >= at) out.add(m[2]);
+    yield;
+  }
   return [...out];
 }
+const READ_PIECE = 32 * 1024;
+export const specifiersIn = (code) => finish(specifierSteps(String(code)));
 
 /** A smaller build of the same file, when the package has one ("x.min.js" beside a big "x.js"). */
-const smaller = (files, f) => {
-  if (!f || String(files[f]).length < 1024 * 1024) return f;
+const smaller = (files, f, sizes) => {
+  if (!f || sizes[f].length < 1024 * 1024) return f;
   const min = f.replace(/\.([cm]?js)$/, ".min.$1");
   return min !== f && files[min] !== undefined ? min : f;
 };
@@ -388,14 +463,30 @@ const smaller = (files, f) => {
  * the user adds). Returns { version, main, entries, links, files,
  * deps: { name: { range, subs, optional } } }.
  */
-export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false, soft = false, objc = false } = {}) {
+export const trimPackage = (rawFiles, options) => finish(trimSteps(rawFiles, options));
+export function* trimSteps(rawFiles, { name, subs = new Set([""]), all = false, soft = false, objc = false } = {}) {
   const paths = Object.keys(rawFiles);
-  const own = hasNativeCode(paths) ? objc && objcSourceOf(rawFiles) : undefined;
+  const own = hasNativeCode(paths) ? objc && (yield* objcSourceSteps(rawFiles)) : undefined;
   if (own !== undefined && !own) throw new NeedsBuildError(name);
+  // Each file is read as text only when something needs what is in it: most packages hold far more than is used.
   const text = {};
-  for (const p of paths) if (keeps(p) || p === "package.json") text[p] = typeof rawFiles[p] === "string" ? rawFiles[p] : strFromU8(rawFiles[p]);
+  const sizes = {};
+  const made = new Map();
+  const lazy = (name, p) => {
+    sizes[name] = rawFiles[p];
+    Object.defineProperty(text, name, {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        if (!made.has(p)) made.set(p, typeof rawFiles[p] === "string" ? rawFiles[p] : strFromU8(rawFiles[p]));
+        return made.get(p);
+      },
+    });
+  };
+  for (const p of paths) if (keeps(p) || p === "package.json") lazy(p, p);
   // Its Objective-C runs, so its files for iPhone ("index.ios.js") are the ones to open.
-  if (own) for (const p of Object.keys(text)) if (/\.ios\.(js|ts|tsx)$/.test(p)) text[p.replace(".ios.", ".native.")] = text[p];
+  if (own) for (const p of Object.keys(text)) if (/\.ios\.(js|ts|tsx)$/.test(p)) lazy(p.replace(".ios.", ".native."), p);
+  yield;
   let pj = {};
   try {
     pj = JSON.parse(text["package.json"] || "{}");
@@ -405,7 +496,7 @@ export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false,
   const open = (sub) => {
     const f = entryOf(pj, text, sub);
     const to = f && swap(f, f);
-    return smaller(text, typeof to === "string" && to.startsWith("./") ? to.slice(2) : f);
+    return smaller(text, typeof to === "string" && to.startsWith("./") ? to.slice(2) : f, sizes);
   };
   const paths_ = pj.exports && typeof pj.exports === "object" ? Object.keys(pj.exports).filter((k) => k.startsWith("./") && !k.includes("*") && !/\.(json|css|map)$/.test(k)).map((k) => k.slice(2)) : [];
   const main = open("");
@@ -425,6 +516,7 @@ export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false,
   // Sub-paths named in "exports" can be imported too (like "pkg/sub").
   if (all) {
     for (const sub of paths_) {
+      yield;
       const f = open(sub);
       if (f && entries[sub] === undefined) {
         entries[sub] = f;
@@ -443,14 +535,17 @@ export function trimPackage(rawFiles, { name, subs = new Set([""]), all = false,
   while (queue.length) {
     const f = queue.pop();
     if (keep[f] !== undefined && f !== "package.json") continue;
+    if (sizes[f] && sizes[f].length > TEXT_PIECE && !made.has(f) && typeof sizes[f] !== "string") made.set(f, yield* textSteps(sizes[f]));
+    yield;
     keep[f] = text[f];
     if (/\.json$/i.test(f)) continue;
     const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
     const link = (spec, to) => ((links[f] = links[f] || {})[spec] = to);
-    for (const spec of specifiersIn(text[f])) {
+    for (const spec of yield* specifierSteps(text[f])) {
       const own = spec.startsWith(".") || spec.startsWith("/") ? fileOf(text, spec.startsWith("/") ? spec : `${dir}/${spec}`) : null;
       if (own === null && /^[./]/.test(spec)) {
         const pic = PICTURE.test(spec) ? norm(spec.startsWith("/") ? spec : `${dir}/${spec}`) : null;
+        yield;
         const at = pic && [pic, pic.replace(/\.(\w+)$/, "@2x.$1"), pic.replace(/\.(\w+)$/, "@3x.$1")].find((p) => rawFiles[p] && rawFiles[p].length <= MAX_PICTURE);
         if (at) {
           keep[pic] = `data:image/${/\.(\w+)$/.exec(pic)[1].toLowerCase().replace("jpg", "jpeg")};base64,${toBase64(rawFiles[at])}`;
@@ -618,13 +713,14 @@ const hasSubs = (have, subs) => [...subs].every((x) => (have.entries ? have.entr
  * get(name, range) resolves to { version, bytes, integrity } of the package's .tgz;
  * for an opened file, pass first: { bytes } and the name is read from it.
  * paths: parts of it the app's code imports ("app" of "firebase/app").
+ * pace: gives the screen its turn in the middle (jobs/pace.js).
  */
-export async function installPackage(spec, installed, get, first = null, { patches = {}, native = {}, paths = [], away = null, objc = false } = {}) {
+export async function installPackage(spec, installed, get, first = null, { patches = {}, native = {}, paths = [], away = null, objc = false, pace = null } = {}) {
   let out = { ...(installed || {}) };
   const patched = [];
   // A package with a patch file gets it before anything is traced.
-  const readTgz = (name, bytes) => {
-    const files = untgz(bytes);
+  const readTgz = async (name, bytes) => {
+    const files = await spread(untgzSteps(bytes), pace);
     if (!patches[name]) return files;
     const text = {};
     for (const [p, b] of Object.entries(files)) text[p] = keeps(p) || p === "package.json" ? strFromU8(b) : b;
@@ -644,9 +740,9 @@ export async function installPackage(spec, installed, get, first = null, { patch
   let given = null;
   let topSubs = new Set(["", ...paths]);
   if (first) {
-    given = untgz(first.bytes);
+    given = await spread(untgzSteps(first.bytes), pace);
     top = nameIn(given);
-    if (top && patches[top]) given = readTgz(top, first.bytes);
+    if (top && patches[top]) given = await readTgz(top, first.bytes);
     if (!top) throw new PackageError(t("לחבילה אין שם"));
   } else {
     const p = parseSpec(spec);
@@ -669,7 +765,7 @@ export async function installPackage(spec, installed, get, first = null, { patch
   const download = async (n) => {
     if (n.files) return;
     const r = await get(n.name, n.range);
-    n.files = readTgz(n.name, r.bytes);
+    n.files = await readTgz(n.name, r.bytes);
     n.version = r.version;
     n.integrity = r.integrity;
   };
@@ -724,13 +820,14 @@ export async function installPackage(spec, installed, get, first = null, { patch
     let pkg;
     try {
       await download(n);
-      pkg = trimPackage(n.files, { name: n.name, subs: n.subs, all: n.user && !n.small && !paths.length, soft: !n.user, objc });
+      pkg = await spread(trimSteps(n.files, { name: n.name, subs: n.subs, all: n.user && !n.small && !paths.length, soft: !n.user, objc }), pace);
       // Everything it exports is too much: only what is asked for.
       if (n.user && !n.small && !PROVIDED.includes(n.name) && sizeOf({ x: pkg }) > MAX_PACKAGE_BYTES / 2) {
         n.small = true;
-        pkg = trimPackage(n.files, { name: n.name, subs: n.subs, objc });
+        pkg = await spread(trimSteps(n.files, { name: n.name, subs: n.subs, objc }), pace);
       }
     } catch (e) {
+      if (stopsAll(e)) throw e;
       if (n.optional && !(e instanceof HashError)) {
         // Something it can do without (a peer it marks optional).
         nodes.splice(nodes.indexOf(n), 1);
@@ -806,21 +903,26 @@ function prune(all) {
 /**
  * Installs everything an app's package.json lists that isn't there yet
  * (or doesn't fit the range). paths: { name: [parts the app imports] }.
+ * onStep(name, how many are done, of how many).
  * Returns { packages, added, failed: [{ name, error }] }.
  */
-export async function installManifest(manifest, installed, get, { patches = {}, native = {}, paths = {}, objc = false } = {}) {
+export async function installManifest(manifest, installed, get, { patches = {}, native = {}, paths = {}, objc = false, pace = null, onStep = null } = {}) {
   let pkgs = { ...(installed || {}) };
   const added = [];
   const failed = [];
   const needsBuild = {};
-  for (const [name, range] of Object.entries(manifest || {})) {
+  const all = Object.entries(manifest || {});
+  let count = 0;
+  for (const [name, range] of all) {
+    onStep?.(name, count++, all.length);
     if (native[name]) continue;
     if (pkgs[name]?.user && fitsRange(pkgs[name].version, range) && !patches[name] && hasSubs(pkgs[name], paths[name] || [])) continue;
     try {
-      const r = await installPackage(`${name}@${range}`, pkgs, get, null, { patches, native: { ...native, ...needsBuild }, paths: paths[name] || [], away: needsBuild, objc });
+      const r = await installPackage(`${name}@${range}`, pkgs, get, null, { patches, native: { ...native, ...needsBuild }, paths: paths[name] || [], away: needsBuild, objc, pace });
       pkgs = r.packages;
       added.push(...r.added);
     } catch (e) {
+      if (stopsAll(e)) throw e;
       if (e instanceof NeedsBuildError) needsBuild[e.pkg || name] = e.pkg === name || !e.pkg ? range : e.range;
       else failed.push({ name, error: String(e?.message || e) });
     }
@@ -869,8 +971,14 @@ export const lockedGetter = (get, lock) => async (name, range) => {
 const REGISTRY = "https://registry.npmjs.org/";
 const urlName = (name) => name.replace("/", "%2F");
 
+/** The bytes of an answer. */
+export const bytesOf = async (res) => {
+  const b = res.bytes ? await res.bytes() : await res.arrayBuffer();
+  return b instanceof Uint8Array ? b : new Uint8Array(b);
+};
+
 /** Metadata, then the .tgz of the chosen version, checked against its hash. */
-export function npmGetter(fetchFn, { hash } = {}) {
+export function npmGetter(fetchFn, { hash, pace = null } = {}) {
   const metas = new Map(); // read once for each package, however many need it
   const metaOf = (name) => {
     if (!metas.has(name)) {
@@ -896,10 +1004,10 @@ export function npmGetter(fetchFn, { hash } = {}) {
     if (!url || !/^https:\/\/registry\.npmjs\.org\//.test(url)) throw new PackageError(t("אין קובץ להורדה של {0}", `${name}@${version}`));
     const tg = await fetchFn(url);
     if (!tg.ok) throw new PackageError(t("ההורדה נכשלה ({0})", tg.status));
-    const bytes = new Uint8Array(await tg.arrayBuffer());
+    const bytes = await bytesOf(tg);
     const integrity = String(dist.integrity || "").split(/\s+/).find((x) => /^sha512-/.test(x));
     if (!integrity) throw new HashError(t("ל-{0} אין חתימה ב-npm, אז אי אפשר לבדוק מה ירד", `${name}@${version}`));
-    if (!(await checkHash(bytes, integrity, hash))) throw new HashError(t("{0} ירדה פגומה או שונתה בדרך (החתימה לא מתאימה), אז היא לא הותקנה", `${name}@${version}`));
+    if (!(await checkHash(bytes, integrity, hash, pace))) throw new HashError(t("{0} ירדה פגומה או שונתה בדרך (החתימה לא מתאימה), אז היא לא הותקנה", `${name}@${version}`));
     return { version, bytes, integrity, deprecated: meta.versions[version].deprecated || null };
   };
   /** [versions] of a package, newest first, without pre-releases. */
@@ -951,10 +1059,8 @@ export function importsOf(files, { provided = PROVIDED } = {}) {
   const own = new Set((files || []).map((f) => f.name));
   const out = {};
   for (const f of files || []) {
-    if (!["js", "ts", "jsx"].includes(f.lang || "js")) continue;
-    // Not what is only written in a comment.
-    const code = String(f.code || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'])\/\/.*$/gm, "$1");
-    for (const spec of specifiersIn(code)) {
+    if (!isScript(f)) continue;
+    for (const spec of finish(importsInSteps(f.code)).live) {
       if (/^[./#]/.test(spec) || own.has(spec) || !/^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(\/[\w./-]*)?$/i.test(spec)) continue;
       const name = packageNameOf(spec).toLowerCase();
       const sub = spec.slice(name.length + 1);
@@ -967,3 +1073,46 @@ export function importsOf(files, { provided = PROVIDED } = {}) {
   return out;
 }
 const EXPO_UI = /^@expo\/ui(\/|$)/; // in every build
+const isScript = (f) => ["js", "ts", "jsx"].includes(f.lang || "js");
+
+// What each file imports, kept by its text: the same files are asked about again and again.
+const readAlready = new Map();
+const COMMENTS = /\/\*[\s\S]*?\*\//g;
+const LINE_COMMENTS = /(^|[^:"'])\/\/.*$/gm;
+/** The imports of a file: { all, live }, where live leaves out what is only written in a comment. */
+function* importsInSteps(text) {
+  const code = String(text || "");
+  const known = readAlready.get(code);
+  if (known) return known;
+  // In pieces of whole lines. A comment that is open at the end of one goes on into the next.
+  const found = new Set();
+  let rest = "";
+  for (let at = 0; at < code.length; ) {
+    let end = Math.min(code.length, at + READ_PIECE);
+    const line = end < code.length ? code.indexOf("\n", end) : -1;
+    if (line >= 0 && line - end < READ_PIECE) end = line + 1;
+    let part = (rest + code.slice(at, end)).replace(COMMENTS, "");
+    rest = "";
+    at = end;
+    if (at < code.length) {
+      const open = part.lastIndexOf("/*");
+      // "from" on one line and the name on the next stay together. A line begins whole, or its "//" is lost.
+      const back = part.lastIndexOf("\n", part.length - 300) + 1;
+      const cut = open >= 0 ? open : back && part.length - back < 4000 ? back : Math.max(0, part.length - 300);
+      rest = part.slice(cut);
+      if (open >= 0) part = part.slice(0, cut);
+    }
+    for (const spec of specifiersIn(part.replace(LINE_COMMENTS, "$1"))) found.add(spec);
+    yield;
+  }
+  const out = { all: yield* specifierSteps(code), live: [...found] };
+  if (readAlready.size > 500) readAlready.clear();
+  readAlready.set(code, out);
+  return out;
+}
+/** specifiersIn(), remembered. */
+export const importsIn = (code) => finish(importsInSteps(code)).all;
+/** Reads the imports of an app's files in pieces, so that importsOf() and importsIn() then answer at once. */
+export function* readImportsSteps(files) {
+  for (const f of files || []) if (isScript(f)) yield* importsInSteps(f.code);
+}

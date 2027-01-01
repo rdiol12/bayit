@@ -58,19 +58,13 @@ export const Field = ({ label, hint, ltr, ...input }) => (
   </View>
 );
 
-export const Header = ({ title, left, onLeft, icon, onIcon, iconLabel }) => (
+export const Header = ({ title, left, onLeft, right }) => (
   <View style={styles.header}>
     <TouchableOpacity onPress={onLeft} hitSlop={10} style={{ width: 70 }} testID="store-back">
       <Text style={styles.link}>{left}</Text>
     </TouchableOpacity>
     <Text style={styles.title} numberOfLines={1}>{title}</Text>
-    <View style={{ width: 70, alignItems: "center" }}>
-      {icon ? (
-        <TouchableOpacity onPress={onIcon} hitSlop={10} accessibilityLabel={iconLabel}>
-          <Ionicons name={icon} size={22} color={T.accent} />
-        </TouchableOpacity>
-      ) : null}
-    </View>
+    <View style={{ width: 70, alignItems: "center" }}>{right}</View>
   </View>
 );
 

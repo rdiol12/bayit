@@ -8,7 +8,8 @@
  */
 import { buildMiniAppFile, parseMiniAppFile, planAppUpdate } from "../engine/miniApps.js";
 import { listAppFiles } from "../engine/appFiles.js";
-import { hashOf } from "../own/core.js";
+import { hashSteps } from "../own/core.js";
+import { finish } from "../jobs/pace.js";
 
 const LOCAL = /^(file|content|ph|assets-library|blob):/i;
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -87,28 +88,51 @@ const REACH = [
   ["notifications", /\bnotifications\s*\.\s*(send|schedule)\b|\breminders\s*\.\s*add\b|\bnotify\s*\(|\bexpo-notifications\b/],
   ["apps", /\bapps\s*\.\s*(send|open|list)\b/],
 ];
-export function reachOf(app) {
+const PIECE = 48 * 1024; // letters looked through at once
+const OVERLAP = 400; // a call that is written over a few lines
+export function* reachSteps(app) {
   const code = allCode(app);
+  const found = new Set();
+  for (let at = 0; at < code.length; at += PIECE) {
+    const part = code.slice(Math.max(0, at - OVERLAP), at + PIECE);
+    for (const [key, re] of REACH) if (!found.has(key) && re.test(part)) found.add(key);
+    yield;
+  }
   // A package that runs its own iPhone code reaches the phone as code with objc does.
   const own = Object.values(app.packageLock?.npm || {}).some((v) => v?.[2] === "objc") || !!app.paths?.native;
-  return REACH.filter(([key, re]) => re.test(code) || (own && key === "native")).map(([key]) => key);
+  return REACH.filter(([key]) => found.has(key) || (own && key === "native")).map(([key]) => key);
 }
+export const reachOf = (app) => finish(reachSteps(app));
 
 /** A short print of an app's screens and code: tells whether the user changed it. */
-export const printOf = (app) => hashOf(JSON.stringify([app.layout, (app.modules || []).map((m) => [m.name, m.lang, m.code])]));
+export const printSteps = (app) => hashSteps(JSON.stringify([app.layout, (app.modules || []).map((m) => [m.name, m.lang, m.code])]));
+export const printOf = (app) => finish(printSteps(app));
+/** Did the user change the code of this app since it came from the store? */
+export function* changedSteps(app) {
+  return !!app.store?.print && app.store.print !== (yield* printSteps(app));
+}
 
 /**
  * The app in a file from the store, checked like any shared file:
  * { app, missing }, where missing counts parts that this Bayit doesn't have
  * and left out. Throws an Error for a file that isn't an app.
  */
-export function appFromStore(text, isKnownType, now = Date.now()) {
-  const { app, problems } = parseMiniAppFile(text, isKnownType, now);
+export function* appFromStoreSteps(text, isKnownType, now = Date.now()) {
+  let file = text;
+  try {
+    file = JSON.parse(text);
+  } catch {} // parseMiniAppFile says what is wrong
+  yield;
+  const { app, problems } = parseMiniAppFile(file, isKnownType, now);
   return { app, missing: problems.length };
 }
+export const appFromStore = (text, isKnownType, now) => finish(appFromStoreSteps(text, isKnownType, now));
 
 /** Ready to be saved in Bayit: a new app that knows where it came from. */
-export const addedApp = (app, { id, version, by }) => ({ ...app, store: { id, version, by, print: printOf(app) } });
+export function* addedSteps(app, { id, version, by }) {
+  return { ...app, store: { id, version, by, print: yield* printSteps(app) } };
+}
+export const addedApp = (app, from) => finish(addedSteps(app, from));
 
 /**
  * An app from the store in its next version: { app, changed (the user changed
@@ -116,10 +140,13 @@ export const addedApp = (app, { id, version, by }) => ({ ...app, store: { id, ve
  * stay. "Direct access to the phone" is asked again: it was given to the code
  * that was there before.
  */
-export function updatedApp(app, text, version, isKnownType) {
+export function* updatedSteps(app, text, version, isKnownType) {
   const plan = planAppUpdate(app, [{ name: "app.json", text }], { isKnownType });
   if (plan.problem) return { problem: plan.problem };
   const { native, ...permissions } = plan.app.permissions || {};
   const next = { ...plan.app, permissions };
-  return { app: { ...next, store: { ...app.store, version, print: printOf(next) } }, changed: !!app.store?.print && app.store.print !== printOf(app) };
+  yield;
+  const print = yield* printSteps(next);
+  return { app: { ...next, store: { ...app.store, version, print } }, changed: yield* changedSteps(app) };
 }
+export const updatedApp = (app, text, version, isKnownType) => finish(updatedSteps(app, text, version, isKnownType));

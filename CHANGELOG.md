@@ -6,6 +6,11 @@ so a change reaches the phone in the first build made after it merged.
 
 ## January 1, 2027
 
+### Downloads and updates
+- A download, an install or an update no longer freezes בית. The work is done in small pieces with the screen's turn between them, and the files come and are opened beside it, so you can go on using בית, close the store or open another app meanwhile
+- "הורדות ועדכונים", one page for all of it, opens from the home screen and from the store while there is something in it: what each one does now, how much came, a way to stop it or try again, and what finished. The same progress shows where you pressed. Apps from the store and their updates, packages, the full Python, an app from another phone's QR code and בית's own code all go through it, two at a time
+- An app changes only when all of it has arrived. Stopped, cut, out of room or with בית closed in the middle, the version before stays as it was, and a second try brings only the files that are missing. On iPhone, downloads wait while בית isn't on the screen and go on by themselves when you come back
+
 ### The store: whole projects and e-mail
 - A .zip or an app file goes up to the store straight from the phone, without adding the app to בית first. Everything it needs goes along: screens, pictures, fonts, sounds, its own Swift and Objective-C modules, and its packages in exact versions. A page shows what goes up, what was left out and why, and lets you leave the project's `.env` at home
 - An app in the store can be up to 8 MB (was 3). On Android, one over 1.5 MB can't be added, and the page says so

@@ -2,7 +2,12 @@
  * Checks a download against the hash its registry gives for it ("sha512-..."
  * from npm, "sha256-..." for the others, in base64). The phone's own crypto does
  * it when it is there (native/swiftKit.js); the code below is for the rest. Pure.
+ *
+ * The ones that end in Steps are the same work in small pieces (jobs/pace.js).
  */
+import { finish, spread } from "../jobs/pace.js";
+
+const PIECE = 32 * 1024; // bytes
 const K256 = [];
 const K512 = []; // high and low halves, one after the other
 const H256 = [];
@@ -40,11 +45,14 @@ const H512 = [];
 })();
 
 /** The message with its padding, as big-endian 32-bit words, `block` bytes to a block. */
-function words(bytes, block) {
+function* words(bytes, block) {
   const lengthBytes = block / 8;
   const total = Math.ceil((bytes.length + 1 + lengthBytes) / block) * block;
   const w = new Int32Array(total / 4);
-  for (let i = 0; i < bytes.length; i++) w[i >> 2] |= bytes[i] << (24 - (i & 3) * 8);
+  for (let i = 0; i < bytes.length; ) {
+    for (const end = Math.min(i + PIECE, bytes.length); i < end; i++) w[i >> 2] |= bytes[i] << (24 - (i & 3) * 8);
+    yield;
+  }
   w[bytes.length >> 2] |= 0x80 << (24 - (bytes.length & 3) * 8);
   w[w.length - 2] = Math.floor(bytes.length / 0x20000000);
   w[w.length - 1] = bytes.length << 3;
@@ -56,12 +64,13 @@ const toBytes = (h) => {
   return out;
 };
 
-export function sha256(bytes) {
-  const m = words(bytes, 64);
+export function* sha256Steps(bytes) {
+  const m = yield* words(bytes, 64);
   const h = Int32Array.from(H256);
   const w = new Int32Array(64);
   const rot = (x, n) => (x >>> n) | (x << (32 - n));
   for (let at = 0; at < m.length; at += 16) {
+    if ((at & 1023) === 1008) yield;
     for (let i = 0; i < 64; i++) {
       if (i < 16) w[i] = m[at + i];
       else {
@@ -81,12 +90,13 @@ export function sha256(bytes) {
   return toBytes(h);
 }
 
-export function sha512(bytes) {
-  const m = words(bytes, 128);
+export function* sha512Steps(bytes) {
+  const m = yield* words(bytes, 128);
   const h = Int32Array.from(H512);
   const w = new Int32Array(160);
   const v = new Int32Array(16); // a..h, high and low halves
   for (let at = 0; at < m.length; at += 32) {
+    if ((at & 511) === 480) yield;
     for (let i = 0; i < 32; i++) w[i] = m[at + i];
     for (let i = 32; i < 160; i += 2) {
       const ah = w[i - 30], al = w[i - 29], bh = w[i - 4], bl = w[i - 3];
@@ -133,30 +143,70 @@ export function sha512(bytes) {
   return toBytes(h);
 }
 
+export const sha256 = (bytes) => finish(sha256Steps(bytes));
+export const sha512 = (bytes) => finish(sha512Steps(bytes));
+
 const ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-export function toBase64(bytes) {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
-    out += ABC[n >> 18] + ABC[(n >> 12) & 63] + (i + 1 < bytes.length ? ABC[(n >> 6) & 63] : "=") + (i + 2 < bytes.length ? ABC[n & 63] : "=");
+const THIRDS = 3 * 8 * 1024; // whole groups of three, so that the pieces join
+export function* toBase64Steps(bytes) {
+  const parts = [];
+  const quick = typeof globalThis.btoa === "function"; // the engine's own, compiled
+  for (let at = 0; at < bytes.length; at += THIRDS) {
+    const end = Math.min(at + THIRDS, bytes.length);
+    if (quick) {
+      let bin = "";
+      for (let i = at; i < end; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, end)));
+      parts.push(globalThis.btoa(bin));
+    } else {
+      let out = "";
+      for (let i = at; i < end; i += 3) {
+        const n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
+        out += ABC[n >> 18] + ABC[(n >> 12) & 63] + (i + 1 < bytes.length ? ABC[(n >> 6) & 63] : "=") + (i + 2 < bytes.length ? ABC[n & 63] : "=");
+      }
+      parts.push(out);
+    }
+    yield;
   }
-  return out;
+  return parts.join("");
+}
+export const toBase64 = (bytes) => finish(toBase64Steps(bytes));
+
+// Bytes that came from a file on the phone were base64 already: no need to write it again.
+const known = new WeakMap();
+export const rememberBase64 = (bytes, text) => {
+  known.set(bytes, text);
+  return bytes;
+};
+export const base64Of = async (bytes, pace = null) => known.get(bytes) ?? spread(toBase64Steps(bytes), pace);
+
+/** The bytes of a base64 text. */
+export function* fromBase64Steps(text) {
+  const clean = /[^A-Za-z0-9+/=]/.test(text.slice(0, 200)) ? text.replace(/\s+/g, "") : text;
+  const pad = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+  const out = new Uint8Array(Math.max(0, Math.floor((clean.length * 3) / 4) - pad));
+  let to = 0;
+  for (let at = 0; at < clean.length; at += 32768) {
+    const bin = globalThis.atob(clean.slice(at, at + 32768));
+    for (let i = 0; i < bin.length; i++) out[to++] = bin.charCodeAt(i);
+    yield;
+  }
+  return to === out.length ? out : out.subarray(0, to);
 }
 /** "ab01..." (as PyPI writes a hash) as base64. */
 export const hexToBase64 = (hex) => toBase64(Uint8Array.from(String(hex).match(/../g) || [], (x) => parseInt(x, 16)));
 
 /** "sha512-..." of the bytes. fast(alg, bytes) may give the base64 instead (the phone's own), or null. */
-export async function hashOf(bytes, alg = "sha256", fast = null) {
+export async function hashOf(bytes, alg = "sha256", fast = null, pace = null) {
   let b64 = null;
   try {
-    b64 = fast ? await fast(alg, bytes) : null;
+    b64 = fast ? await fast(alg, bytes, pace) : null;
   } catch (e) {}
-  return `${alg}-${b64 || toBase64(alg === "sha512" ? sha512(bytes) : sha256(bytes))}`;
+  return `${alg}-${b64 || toBase64(await spread(alg === "sha512" ? sha512Steps(bytes) : sha256Steps(bytes), pace))}`;
 }
 
 /** Are these the bytes the hash was made of? integrity: "sha512-<base64>" or "sha256-<base64>". */
-export async function checkHash(bytes, integrity, fast = null) {
+export async function checkHash(bytes, integrity, fast = null, pace = null) {
   const alg = String(integrity).split("-")[0];
   if (alg !== "sha512" && alg !== "sha256") return false;
-  return (await hashOf(bytes, alg, fast)) === integrity;
+  return (await hashOf(bytes, alg, fast, pace)) === integrity;
 }

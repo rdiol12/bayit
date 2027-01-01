@@ -5,10 +5,12 @@
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as DocumentPicker from "expo-document-picker";
-import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
-import { base64ToBytes } from "../engine/miniAppFiles.js";
+import { zipSync, strFromU8, strToU8 } from "fflate";
 import { isComparable, isNative, isSource, projectRoot, shareFiles } from "./core.js";
 import { bulkyFiles, nativeParts, ownSources } from "./store.js";
+import { finish, spread } from "../jobs/pace.js";
+import { namesInZip, unzipSteps } from "../jobs/unzip.js";
+import { bytesOfFile, toFile } from "../jobs/download.js";
 import { t } from "../../shared/i18n";
 
 /** The project this app is built from. A copy of the project puts its own address here. */
@@ -18,9 +20,9 @@ const MAX_FILE = 8 * 1024 * 1024;
 const MAX_FILES = 3000;
 
 /** The files of a zip that matter here: { path: text }, without the folder they are in. */
-export function readProjectZip(bytes) {
-  const names = [];
-  unzipSync(bytes, { filter: (f) => (names.push(f.name), false) });
+export const readProjectZip = (bytes) => finish(readProjectZipSteps(bytes));
+export function* readProjectZipSteps(bytes) {
+  const names = namesInZip(bytes);
   const root = projectRoot(names.filter((n) => !/(^|\/)(__MACOSX|node_modules)\//.test(n)));
   if (root === null) return {};
   let count = 0;
@@ -29,41 +31,28 @@ export function readProjectZip(bytes) {
     const p = name.slice(root.length);
     return p === "bayit.json" || isSource(p) || (isNative(p) && isComparable(p));
   };
-  const out = unzipSync(bytes, { filter: (f) => wanted(f.name) && f.originalSize <= MAX_FILE && ++count <= MAX_FILES });
+  const out = yield* unzipSteps(bytes, (f) => wanted(f.name) && f.originalSize <= MAX_FILE && ++count <= MAX_FILES);
   return Object.fromEntries(Object.keys(out).map((n) => [n.slice(root.length), strFromU8(out[n])]));
 }
 
-const bytesOf = async (uri) => base64ToBytes(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
+/** The files of a zip on the phone: { path: text }. pace: in pieces. */
+export const readProjectFile = async (uri, pace = null) => spread(readProjectZipSteps(await bytesOfFile(uri, pace)), pace);
 
-export const readProjectFile = async (uri) => readProjectZip(await bytesOf(uri));
-
-/** Lets the user pick a file: { name, files }, or null when canceled. */
+/** Lets the user pick a file: { name, uri }, or null when canceled. */
 export async function pickProjectFile() {
   const result = await DocumentPicker.getDocumentAsync({ type: ["application/zip", "public.zip-archive", "*/*"], copyToCacheDirectory: true });
   if (result.canceled) return null;
   const a = (result.assets || [result])[0];
-  let files;
-  try {
-    files = await readProjectFile(a.uri);
-  } catch {
-    throw new Error(t("הקובץ לא נקרא: צריך קובץ zip של הקוד של בית"));
-  }
-  return { name: a.name || "", files };
+  return { name: a.name || "", uri: a.uri };
 }
 
-/** The newest code from the project's page: { name, files }. */
-export async function fetchProject() {
-  const to = `${FileSystem.cacheDirectory}bayit-main.zip`;
-  try {
-    const res = await FileSystem.downloadAsync(REPO_ZIP, to);
-    if (res.status !== 200) throw new Error(String(res.status));
-    return { name: "GitHub", files: await readProjectFile(to) };
-  } catch (e) {
-    throw new Error(t("ההורדה מ-GitHub לא הצליחה ({0})", String(e?.message || e)));
-  } finally {
-    FileSystem.deleteAsync(to, { idempotent: true }).catch(() => {});
-  }
+/** The newest code from the project's page, as a file on the phone. options: signal, onBytes (jobs/download.js). */
+export async function downloadProject(options) {
+  const r = await toFile(REPO_ZIP, { ...options, keep: false });
+  if (!r.uri) throw new Error(t("ההורדה מ-GitHub לא הצליחה ({0})", String(r.status)));
+  return r.uri;
 }
+export const dropFile = (uri) => FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
 
 const bytesToBase64 = (bytes) => {
   let bin = "";

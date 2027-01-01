@@ -20,6 +20,7 @@ import { deflateSync, Inflate, strToU8, strFromU8 } from "fflate";
 import { buildMiniAppFile, parseMiniAppFile, MiniAppFileError } from "./miniApps.js";
 import { MAX_PACKAGE_BYTES, PARTS_FROM_NPM, PROVIDED } from "./packages.js";
 import { toBase64, fromBase64, QR_MAX_CHARS } from "./qr.js";
+import { finish } from "../jobs/pace.js";
 
 export const ADD_LINK = "salarypro://add?";
 /** A code up to here is easy to scan off a phone's screen. */
@@ -43,7 +44,7 @@ export function packApp(app, installed = null) {
 }
 
 /** Unzips, and stops at the limit: a few bytes can hide a file that fills the phone. */
-function unzipText(bytes) {
+function* unzipText(bytes) {
   const parts = [];
   let size = 0;
   const inflate = new Inflate((chunk) => {
@@ -51,7 +52,10 @@ function unzipText(bytes) {
     if (size > MAX_OPEN_BYTES) throw new MiniAppFileError("האפליקציה גדולה מדי");
     parts.push(chunk);
   });
-  for (let at = 0; at < bytes.length; at += STEP) inflate.push(bytes.subarray(at, at + STEP), at + STEP >= bytes.length);
+  for (let at = 0; at < bytes.length; at += STEP) {
+    inflate.push(bytes.subarray(at, at + STEP), at + STEP >= bytes.length);
+    yield;
+  }
   const all = new Uint8Array(size);
   let at = 0;
   for (const p of parts) {
@@ -103,13 +107,15 @@ export function cleanInstalled(installed) {
  * { app, installed } from what packApp made. The app gets a new id and no
  * permissions, like one from a file. Throws MiniAppFileError.
  */
-export function openPacked(bytes, isKnownType, now = Date.now()) {
+export const openPacked = (bytes, isKnownType, now) => finish(openPackedSteps(bytes, isKnownType, now));
+export function* openPackedSteps(bytes, isKnownType, now = Date.now()) {
   let text;
   try {
-    text = unzipText(bytes);
+    text = yield* unzipText(bytes);
   } catch (e) {
     throw e instanceof MiniAppFileError ? e : new MiniAppFileError("הקובץ לא נקרא");
   }
+  yield;
   return openAppText(text, isKnownType, now);
 }
 

@@ -12,17 +12,29 @@ import { appFolderOf, deleteMiniAppFolder, MAX_MEDIA, mediaTypeOf } from "../eng
 import { forgetAppPackages } from "../engine/appPackages.js";
 import { installNeeded, notExact } from "../engine/appInstall.js";
 import { SPLASH_FILE } from "../engine/appSplash.js";
+import { jobFetch } from "../jobs/download.js";
+import { screenPace } from "../jobs/pace.js";
+
+/** Installs without holding the screen, and leaves no downloaded files behind. */
+async function install(app) {
+  const fetchFn = jobFetch({ pace: screenPace });
+  try {
+    return await installNeeded(app, { fetchFn, pace: screenPace });
+  } finally {
+    fetchFn.drop();
+  }
+}
 
 /**
  * The app with every package it uses in an exact version: { app, failed, native }.
  * failed: packages that aren't there; native: ones that wait for a build of בית.
  * With nothing to find out, nothing is downloaded.
  */
-export async function withExactPackages(app, install = installNeeded) {
+export async function withExactPackages(app, bring = install) {
   let next = app;
   let failed = [];
   if (notExact(app).length) {
-    const r = await install(app);
+    const r = await bring(app);
     next = { ...app, ...r.patch };
     failed = r.failed;
   }

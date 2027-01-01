@@ -10,10 +10,10 @@
  */
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
-import { strFromU8 } from "fflate";
 import { t } from "../../shared/i18n/index.js";
-import { untgz } from "./packages.js";
-import { checkHash, toBase64 } from "./hash.js";
+import { bytesOf, textSteps, untgzSteps } from "./packages.js";
+import { base64Of, checkHash } from "./hash.js";
+import { spread } from "../jobs/pace.js";
 
 const npm = (name, version, integrity) => ({ name, version, integrity, url: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz` });
 
@@ -57,32 +57,48 @@ async function read(path, b64) {
 }
 
 /** The phone's own hash (iPhone, compiled code: a big file takes no time), or null. */
-export async function phoneHash(alg, bytes) {
+export async function phoneHash(alg, bytes, pace = null) {
   if (Platform.OS !== "ios" || (alg !== "sha512" && alg !== "sha256")) return null;
   const { runSwift } = require("./native/swiftKit.js");
-  const r = await runSwift({ name: `crypto.${alg}`, args: { data: { base64: toBase64(bytes) } } });
+  const r = await runSwift({ name: `crypto.${alg}`, args: { data: { base64: await base64Of(bytes, pace) } } });
   return typeof r === "string" ? r : null;
 }
 
 /** Is the language on this phone? (The last file written says so.) */
 export const langPackReady = async (id) => !!LANG_PACKS[id] && has(pathOf(id, ".ready"));
 
-/** Downloads a language: only after the user said yes. */
-export async function installLangPack(id, { fetchFn = (u, o) => fetch(u, o), hash = phoneHash } = {}) {
-  const pack = LANG_PACKS[id];
-  if (!pack) throw new Error(t("השפה {0} לא זמינה בגרסה הזו", id));
+const coming = new Map(); // id -> the download that runs now
+/** Downloads a language: only after the user said yes. Two that ask together share one download. */
+export async function installLangPack(id, options = {}) {
+  if (!LANG_PACKS[id]) throw new Error(t("השפה {0} לא זמינה בגרסה הזו", id));
+  // The other one may fail or be cancelled; then this one does it.
+  while (coming.has(id)) {
+    await coming.get(id).catch(() => {});
+    await options.pace?.();
+  }
   if (await langPackReady(id)) return;
+  if (coming.has(id)) return installLangPack(id, options);
+  const work = bringLangPack(id, options);
+  coming.set(id, work);
+  try {
+    await work;
+  } finally {
+    coming.delete(id);
+  }
+}
+async function bringLangPack(id, { fetchFn = (u, o) => fetch(u, o), hash = phoneHash, pace = null } = {}) {
+  const pack = LANG_PACKS[id];
   const all = {};
   for (const p of pack.from) {
     const res = await fetchFn(p.url);
     if (!res.ok) throw new Error(t("ההורדה נכשלה ({0})", res.status));
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (!(await checkHash(bytes, p.integrity, hash))) throw new Error(t("{0} ירדה פגומה או שונתה בדרך (החתימה לא מתאימה), אז היא לא הותקנה", pack.label));
-    Object.assign(all, untgz(bytes));
+    const bytes = await bytesOf(res);
+    if (!(await checkHash(bytes, p.integrity, hash, pace))) throw new Error(t("{0} ירדה פגומה או שונתה בדרך (החתימה לא מתאימה), אז היא לא הותקנה", pack.label));
+    Object.assign(all, await spread(untgzSteps(bytes), pace));
   }
   for (const [name, path, b64] of pack.files) {
     if (!all[path]) throw new Error(t("ההורדה של {0} לא שלמה", pack.label));
-    await write(pathOf(id, name), b64 ? toBase64(all[path]) : strFromU8(all[path]), b64);
+    await write(pathOf(id, name), b64 ? await base64Of(all[path], pace) : await spread(textSteps(all[path]), pace), b64);
   }
   await write(pathOf(id, ".ready"), pack.version);
 }
@@ -100,5 +116,5 @@ export async function loadLangPack(id) {
 // ---- Python packages (wheels), by the hash of the file ----
 const wheelPath = (sha256) => `${ROOT()}wheels/${String(sha256).replace(/[^0-9a-f]/g, "")}.whl`;
 export const hasWheel = (sha256) => has(wheelPath(sha256));
-export const saveWheel = (sha256, bytes) => write(wheelPath(sha256), toBase64(bytes), true);
+export const saveWheel = async (sha256, bytes, pace = null) => write(wheelPath(sha256), await base64Of(bytes, pace), true);
 export const loadWheel = (sha256) => read(wheelPath(sha256), true);

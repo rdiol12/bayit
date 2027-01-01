@@ -3,7 +3,11 @@
  * packages, and the languages that are downloaded once (langPacks.js). Used
  * by the packages card on the app's page, and by the app itself when it asks
  * for something that isn't there. Nothing here downloads by itself: each
- * install function runs after a tap.
+ * install function runs after a tap, in the line of downloads (jobs/appJobs.js),
+ * which gives it
+ *   fetchFn   how to download       pace   the screen's turn (jobs/pace.js)
+ *   packs     where the files wait until all of them are here (stagedPackages)
+ *   onStep(what, how many are done, of how many)
  *
  * What the app keeps (and what goes with it when it is shared):
  *   packages       { name: range }  npm
@@ -18,9 +22,10 @@ import { listAppFiles } from "./appFiles.js";
 import { APP_LANGS } from "./miniApps.js";
 import { loadAppPackages, saveAppPackages } from "./appPackages.js";
 import { reachable } from "./projectFiles.js";
+import { spread, stopsAll } from "../jobs/pace.js";
 import { hexToBase64, checkHash } from "./hash.js";
 import { LANG_PACKS, langPackReady, installLangPack, loadLangPack, hasWheel, saveWheel, loadWheel, phoneHash } from "./langPacks.js";
-import { installPackage, installManifest, removePackage, parsePatches, missingFrom, npmGetter, lockedGetter, lockOf, parseSpec, importsOf, specifiersIn, packageNameOf, updatesFor, NeedsBuildError } from "./packages.js";
+import { installPackage, installManifest, removePackage, parsePatches, missingFrom, npmGetter, lockedGetter, lockOf, parseSpec, importsOf, importsIn, readImportsSteps, packageNameOf, updatesFor, bytesOf, NeedsBuildError } from "./packages.js";
 import { pypiReader, resolvePy, prunePy, parsePySpec, pyName, pyPackageFor, parsePyVersion, comparePy, PyPackageError } from "./pyPackages.js";
 
 /** Packages with Swift / Kotlin the app asks for that this build doesn't have. */
@@ -47,9 +52,11 @@ const objcHere = () => {
     return false;
   }
 };
+/** Straight to the phone's files, for changes that need no download. */
+const disk = { load: loadAppPackages, save: saveAppPackages };
 const patchesOf = (app) => parsePatches((app.patches || []).map((p) => p.text));
-const getterOf = (app, fetchFn, pinned = true) => {
-  const get = npmGetter(fetchFn, { hash: phoneHash });
+const getterOf = (app, fetchFn, pinned = true, pace = null) => {
+  const get = npmGetter(fetchFn, { hash: phoneHash, pace });
   return pinned ? lockedGetter(get, app.packageLock?.npm) : get;
 };
 const withLock = (app, part) => ({ packageLock: { ...(app.packageLock || {}), ...part }, packagesAt: Date.now() });
@@ -65,7 +72,7 @@ const importsInUse = (app) => {
   Object.keys(all).forEach((n) => (SKIP_IMPORT.test(n) || (app.paths?.wind && WIND.test(n))) && delete all[n]);
   return all;
 };
-const codeInUse = (app) => (app.paths ? reachable(app, codeOf(app), specifiersIn) : codeOf(app));
+const codeInUse = (app) => (app.paths ? reachable(app, codeOf(app), importsIn) : codeOf(app));
 
 /** The language the app's main screen is written in. */
 export function appLang(app) {
@@ -92,9 +99,11 @@ const usesFullPython = (app) => app.pyFull === true || Object.keys(app.pyPackage
  * What the app still needs before it can run: [{ kind: "lang" | "py" | "npm", id/name, label, mb? }].
  * An app that was shared has a list and no files; so does one restored from a backup.
  * used: only the npm packages its code imports (a package.json may list others).
+ * pace: reads the code in pieces (jobs/pace.js).
  */
-export async function neededBy(app, lang = appLang(app), { used = false } = {}) {
+export async function neededBy(app, lang = appLang(app), { used = false, pace = null } = {}) {
   const out = [];
+  if (pace) await spread(readImportsSteps(codeOf(app)), pace);
   if (lang === "ruby" && !(await langPackReady("ruby"))) out.push({ kind: "lang", id: "ruby", label: LANG_PACKS.ruby.label, mb: LANG_PACKS.ruby.mb });
   if (lang === "python" && usesFullPython(app)) {
     if (!(await langPackReady("python"))) out.push({ kind: "lang", id: "python", label: LANG_PACKS.python.label, mb: LANG_PACKS.python.mb });
@@ -122,38 +131,41 @@ export function notExact(app) {
 }
 
 /** Downloads one file of a Python package and checks it. */
-async function getWheel(name, p, fetchFn) {
+async function getWheel(name, p, fetchFn, pace) {
   if (await hasWheel(p.sha256)) return;
   const res = await fetchFn(p.url);
   if (!res.ok) throw new PyPackageError(`${name}: ${t("ההורדה נכשלה ({0})", res.status)}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (!(await checkHash(bytes, `sha256-${hexToBase64(p.sha256)}`, phoneHash))) throw new PyPackageError(t("{0} ירדה פגומה או שונתה בדרך (החתימה לא מתאימה), אז היא לא הותקנה", `${name} ${p.version}`));
-  await saveWheel(p.sha256, bytes);
+  const bytes = await bytesOf(res);
+  if (!(await checkHash(bytes, `sha256-${hexToBase64(p.sha256)}`, phoneHash, pace))) throw new PyPackageError(t("{0} ירדה פגומה או שונתה בדרך (החתימה לא מתאימה), אז היא לא הותקנה", `${name} ${p.version}`));
+  await saveWheel(p.sha256, bytes, pace);
 }
-async function getWheels(all, fetchFn, onStep) {
+async function getWheels(all, fetchFn, onStep, pace) {
   const list = Object.entries(all);
+  const count = list.length;
   let done = 0;
   // Four at a time: some packages need a dozen small ones.
   await Promise.all([0, 1, 2, 3].map(async () => {
     for (let next = list.shift(); next; next = list.shift()) {
-      await getWheel(next[0], next[1], fetchFn);
-      onStep?.(`${next[0]} (${++done})`);
+      await pace?.();
+      onStep?.(next[0], done, count);
+      await getWheel(next[0], next[1], fetchFn, pace);
+      onStep?.(next[0], ++done, count);
     }
   }));
 }
 
 /** Adds (or changes the version of) a Python package. Returns { patch, name, version }. */
-export async function addPython(app, spec, { fetchFn = web, onStep } = {}) {
+export async function addPython(app, spec, { fetchFn = web, onStep, pace = null } = {}) {
   const want = parsePySpec(spec);
   onStep?.(LANG_PACKS.python.label);
-  await installLangPack("python", { fetchFn });
+  await installLangPack("python", { fetchFn, pace });
   onStep?.(want.name);
   const wanted = { ...(app.pyPackages || {}), [want.name]: want.range || "latest" };
   const have = { ...(app.packageLock?.py || {}) };
   delete have[want.name]; // the newest that fits, not the one it had
   const lock = JSON.parse((await loadLangPack("python"))["pyodide-lock.json"]);
   const all = await resolvePy(wanted, pypiReader(fetchFn), { have, lock });
-  await getWheels(all, fetchFn, onStep);
+  await getWheels(all, fetchFn, onStep, pace);
   const version = all[want.name].version;
   return { name: want.name, version, patch: { pyPackages: { ...wanted, [want.name]: want.range || `>=${version}` }, pyFull: true, ...withLock(app, { py: all }) } };
 }
@@ -164,21 +176,22 @@ export function removePython(app, name) {
 }
 
 /** Adds (or changes the version of) an npm package. Returns { patch, name, version } or { needsBuild } / { native }. */
-export async function addNpm(app, spec, { fetchFn = web } = {}) {
+export async function addNpm(app, spec, { fetchFn = web, onStep, pace = null, packs = disk } = {}) {
   const { name, range, sub } = parseSpec(spec);
-  const have = await loadAppPackages(app.id);
+  onStep?.(name);
+  const have = await packs.load(app.id);
   const native = nativeOf();
   const asked = importsInUse(app)[name] || [];
   let r;
   try {
-    r = await installPackage(`${name}@${range}`, have, getterOf(app, fetchFn, false), null, { patches: patchesOf(app), native, objc: objcHere(), paths: [...new Set([...asked, ...(sub ? [sub] : [])])] });
+    r = await installPackage(`${name}@${range}`, have, getterOf(app, fetchFn, false, pace), null, { patches: patchesOf(app), native, pace, objc: objcHere(), paths: [...new Set([...asked, ...(sub ? [sub] : [])])] });
   } catch (e) {
     if (!(e instanceof NeedsBuildError)) throw e;
     const pkg = e.pkg || name;
     return { name, needsBuild: pkg, patch: { nativePackages: { ...(app.nativePackages || {}), [pkg]: pkg === name ? range : e.range || "latest" } } };
   }
   if (r.native) return { name, native: r.native, patch: { nativePackages: { ...(app.nativePackages || {}), [name]: range } } };
-  await saveAppPackages(app.id, r.packages);
+  await packs.save(app.id, r.packages);
   const version = r.packages[r.name].version;
   return { name, version, patch: { packages: { ...(app.packages || {}), [name]: range === "latest" ? `^${version}` : range }, ...withLock(app, { npm: lockOf(r.packages) }) } };
 }
@@ -191,35 +204,36 @@ export async function removeNpm(app, name) {
 }
 
 /** Installs all that neededBy() lists, in the versions the app was made with. Returns { patch, failed: [text] }. */
-export async function installNeeded(app, { lang = appLang(app), fetchFn = web, onStep } = {}) {
+export async function installNeeded(app, { lang = appLang(app), fetchFn = web, onStep, pace = null, packs = disk } = {}) {
   let patch = {};
   const failed = [];
+  if (pace) await spread(readImportsSteps(codeOf(app)), pace);
   if (lang === "ruby") {
     onStep?.(LANG_PACKS.ruby.label);
-    await installLangPack("ruby", { fetchFn });
+    await installLangPack("ruby", { fetchFn, pace });
   }
   if (lang === "python" && usesFullPython(app)) {
     onStep?.(LANG_PACKS.python.label);
-    await installLangPack("python", { fetchFn });
+    await installLangPack("python", { fetchFn, pace });
     const lock = app.packageLock?.py || {};
-    await getWheels(lock, fetchFn, onStep);
+    await getWheels(lock, fetchFn, onStep, pace);
     for (const [name, range] of Object.entries(app.pyPackages || {})) {
       if (lock[pyName(name)]) continue;
       try {
-        const r = await addPython({ ...app, ...patch }, range && range !== "latest" ? `${name}${/^[<>=!~]/.test(range) ? range : `==${range}`}` : name, { fetchFn, onStep });
+        const r = await addPython({ ...app, ...patch }, range && range !== "latest" ? `${name}${/^[<>=!~]/.test(range) ? range : `==${range}`}` : name, { fetchFn, onStep, pace });
         patch = { ...patch, ...r.patch };
       } catch (e) {
+        if (stopsAll(e)) throw e;
         failed.push(`${name}: ${e?.message || e}`);
       }
     }
   }
   if (Object.keys(app.packages || {}).length) {
-    onStep?.("npm");
     const paths = importsInUse(app);
     // A project's package.json lists its tools and its server too.
     const wanted = app.paths ? Object.fromEntries(Object.entries(app.packages).filter(([n]) => paths[n])) : app.packages;
-    const r = await installManifest(wanted, await loadAppPackages(app.id), getterOf(app, fetchFn), { patches: patchesOf(app), native: nativeOf(), objc: objcHere(), paths });
-    await saveAppPackages(app.id, r.packages);
+    const r = await installManifest(wanted, await packs.load(app.id), getterOf(app, fetchFn, true, pace), { pace, onStep, patches: patchesOf(app), native: nativeOf(), objc: objcHere(), paths });
+    await packs.save(app.id, r.packages);
     failed.push(...r.failed.map((f) => `${f.name}: ${f.error}`));
     patch = { ...patch, ...withLock({ ...app, ...patch }, { npm: { ...(app.packageLock?.npm || {}), ...lockOf(r.packages) } }) };
     if (Object.keys(r.needsBuild).length) patch.nativePackages = { ...(app.nativePackages || {}), ...r.needsBuild };
@@ -227,9 +241,10 @@ export async function installNeeded(app, { lang = appLang(app), fetchFn = web, o
   for (const o of unlisted({ ...app, ...patch })) {
     onStep?.(o.label);
     try {
-      const r = await installOffer({ ...app, ...patch }, o, { fetchFn, onStep });
+      const r = await installOffer({ ...app, ...patch }, o, { fetchFn, onStep, pace, packs });
       patch = { ...patch, ...r.patch };
     } catch (e) {
+      if (stopsAll(e)) throw e;
       failed.push(`${o.label}: ${e?.message || e}`);
     }
   }
@@ -259,7 +274,8 @@ export function offerFor(missing) {
 /** Installs what offerFor() offered. Returns the change for the app, with a message when it needs a build. */
 export async function installOffer(app, offer, o = {}) {
   if (offer.kind === "lang") {
-    await installLangPack(offer.name, { fetchFn: o.fetchFn || web });
+    o.onStep?.(offer.label);
+    await installLangPack(offer.name, { fetchFn: o.fetchFn || web, pace: o.pace || null });
     return { patch: { ...(offer.name === "python" ? { pyFull: true } : {}), packagesAt: Date.now() } };
   }
   return offer.kind === "py" ? addPython(app, offer.name, o) : addNpm(app, offer.spec, o);

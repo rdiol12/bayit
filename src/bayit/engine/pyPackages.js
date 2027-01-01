@@ -9,6 +9,7 @@
  * Everything here is pure except for the get functions it is given.
  */
 import { t } from "../../shared/i18n/index.js";
+import { stopsAll } from "../jobs/pace.js";
 
 const PY = "3.14";
 const ABI = "2026_0";
@@ -211,6 +212,7 @@ export async function resolvePy(wanted, reader, { have = {}, lock = null } = {})
       } else throw new PyPackageError(t("{0} צריכה {1} {2}, אבל כבר נבחרה גרסה {3}", q.by || "?", q.name, q.range, got.version));
     }
     const list = await reader.index(q.name).catch((e) => {
+      if (stopsAll(e)) throw e;
       if (theirs[q.name]) return [];
       throw e;
     });

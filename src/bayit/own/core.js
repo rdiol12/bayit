@@ -41,9 +41,28 @@ function hashOf(text) {
     a = Math.imul(a ^ c, 2654435761);
     b = Math.imul(b ^ c, 1597334677);
   }
+  return printFrom(a, b);
+}
+function printFrom(a, b) {
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+/** The same in pieces (src/bayit/jobs/pace.js). */
+function* hashSteps(text) {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  const s = String(text);
+  for (let from = 0; from < s.length; from += 32768) {
+    const to = Math.min(s.length, from + 32768);
+    for (let i = from; i < to; i++) {
+      const c = s.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    yield;
+  }
+  return printFrom(a, b);
 }
 
 /** What counts in a native file: the build number and the scripts don't. */
@@ -63,10 +82,20 @@ function nativeText(path, text) {
   return cleanText(text);
 }
 
+/** Runs work that is written in pieces, all at once. */
+function finish(work) {
+  let r = work.next();
+  while (!r.done) r = work.next();
+  return r.value;
+}
+
 /** { path: fingerprint } of the files that only a build can change. */
 function nativePrint(files) {
+  return finish(nativeSteps(files));
+}
+function* nativeSteps(files) {
   const out = {};
-  for (const path of Object.keys(files).sort()) if (isNative(path) && isComparable(path)) out[path] = hashOf(nativeText(path, files[path]));
+  for (const path of Object.keys(files).sort()) if (isNative(path) && isComparable(path)) out[path] = yield* hashSteps(nativeText(path, files[path]));
   return out;
 }
 
@@ -207,6 +236,9 @@ function workletIn(source) {
 
 /** One file as a plain function body: import/export and JSX become calls. Lines stay where they were. */
 function compileFile(path, source, transform) {
+  return finish(compileOneSteps(path, source, transform));
+}
+function* compileOneSteps(path, source, transform) {
   let code;
   try {
     code = transform(cleanText(source), {
@@ -220,14 +252,17 @@ function compileFile(path, source, transform) {
     const at = /\((\d+):\d+\)/.exec(e.message || "");
     throw new OwnCodeError("syntax", path, String(e.message || e).replace(/^Error transforming [^:]*: /, "").replace(/\s*\(\d+:\d+\)/, ""), at ? Number(at[1]) : e.loc?.line);
   }
+  yield;
   const uses = WORKLETS.exec(withoutStrings(code).code);
   if (uses) throw new OwnCodeError("worklet", path, uses[1]);
+  yield;
   try {
     code = freshLoops(code);
   } catch (e) {
     if (!e.loopLine) throw e;
     throw new OwnCodeError("loop", path, "", e.loopLine);
   }
+  yield;
   return { code, needs: requiresIn(code) };
 }
 
@@ -241,7 +276,11 @@ function compileFile(path, source, transform) {
  *   only: [path], to look at one file while it is being typed
  * Returns { modules: [{ id, path, needs: { name: id }, code }], problems: [OwnCodeError] }.
  */
-function buildModules({ edits, base, table, transform, check, only }) {
+function buildModules(what) {
+  return finish(buildSteps(what));
+}
+/** The same in pieces: yields { done, left } after every file. */
+function* buildSteps({ edits, base, table, transform, check, only }) {
   const NEW_ID = 10000000; // far above any number the bundler gives
   const exists = (p) => p in edits || p in base || p in table.files;
   const ids = {};
@@ -253,7 +292,7 @@ function buildModules({ edits, base, table, transform, check, only }) {
   while (queue.length) {
     const path = queue.shift();
     try {
-      const { code, needs } = compileFile(path, path in edits ? edits[path] : base[path], transform);
+      const { code, needs } = yield* compileOneSteps(path, path in edits ? edits[path] : base[path], transform);
       const map = {};
       for (const name of needs) {
         if (name.startsWith(".")) {
@@ -267,11 +306,13 @@ function buildModules({ edits, base, table, transform, check, only }) {
         } else if (name in table.packages) map[name] = table.packages[name];
         else throw new OwnCodeError("package", path, name);
       }
+      yield;
       check?.(path, code);
       modules.push({ id: idOf(path), path, needs: map, code });
     } catch (e) {
       problems.push(e instanceof OwnCodeError ? e : new OwnCodeError("syntax", path, String(e?.message || e)));
     }
+    yield { done: seen.size - queue.length, left: queue.length };
   }
   return { modules, problems };
 }
@@ -311,7 +352,10 @@ const olderCompiler = (files, base) => COMPILER.some((p) => p in files && p in b
  * A whole version replaces the changes made so far; a few files are added to them.
  * `kept`: files that stay as they are in the app, because the ones in the zip are too old.
  */
-function planOwnUpdate({ files, base, bulky = {}, edits = {}, native = null }) {
+function planOwnUpdate(what) {
+  return finish(planSteps(what));
+}
+function* planSteps({ files, base, bulky = {}, edits = {}, native = null }) {
   const names = Object.keys(files).filter(isSource);
   if (!names.length) return { problem: "none" };
   const whole = "App.js" in files && "src/bayit/Bayit.js" in files;
@@ -320,11 +364,12 @@ function planOwnUpdate({ files, base, bulky = {}, edits = {}, native = null }) {
   for (const path of names) {
     if (kept.includes(path)) continue;
     const text = cleanText(files[path]);
-    const same = path in bulky ? bulky[path] === hashOf(text) : base[path] === text;
+    const same = path in bulky ? bulky[path] === (yield* hashSteps(text)) : base[path] === text;
     if (same) delete next[path];
     else next[path] = text;
+    yield;
   }
-  const print = files["bayit.json"] ? readPrint(files["bayit.json"]) : nativePrint(files);
+  const print = files["bayit.json"] ? readPrint(files["bayit.json"]) : yield* nativeSteps(files);
   return {
     whole,
     kept,
@@ -381,6 +426,6 @@ function carryOver({ edits, was, base, bulky = {} }) {
 }
 
 module.exports = {
-  OwnCodeError, SHARE_KIND, isSource, isModule, isNative, isComparable, isBuildFile, cleanText, hashOf, nativePrint, nativeDiff,
-  withoutStrings, requiresIn, resolveFile, workletIn, compileFile, buildModules, projectRoot, isBayitCode, planOwnUpdate, countChanges, shareFiles, carryOver,
+  OwnCodeError, SHARE_KIND, isSource, isModule, isNative, isComparable, isBuildFile, cleanText, hashOf, hashSteps, nativePrint, nativeDiff,
+  withoutStrings, requiresIn, resolveFile, workletIn, compileFile, buildModules, buildSteps, projectRoot, isBayitCode, planOwnUpdate, planSteps, countChanges, shareFiles, carryOver,
 };

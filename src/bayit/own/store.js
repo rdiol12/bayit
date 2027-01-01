@@ -11,12 +11,14 @@
  */
 import { AppState, Platform } from "react-native";
 import { requireOptionalNativeModule, reloadAppAsync } from "expo";
-import { unzipSync, strFromU8 } from "fflate";
-import { base64ToBytes } from "../engine/miniAppFiles.js";
+import { strFromU8 } from "fflate";
+import { fromBase64Steps } from "../engine/hash.js";
+import { finish } from "../jobs/pace.js";
+import { unzipSteps } from "../jobs/unzip.js";
 import { LANG_RUNTIMES } from "../engine/scripts/langs/runtimes.generated.js";
 import { OWN_TABLE } from "./table.generated.js";
 import { OWN_SOURCES } from "./sources.generated.js";
-import { buildModules, carryOver, countChanges, hashOf } from "./core.js";
+import { buildSteps, carryOver, countChanges, hashOf } from "./core.js";
 import { freshLoops } from "./loops.js";
 
 /** How long a launch must stay in the background to be one with no screen. */
@@ -42,9 +44,11 @@ const readState = () => readJson("state.json") || { cur: null, prev: null, faile
 
 let baseCache = null;
 /** The built-in sources: { path: text }. */
-export function ownSources() {
+export const ownSources = () => baseCache || finish(ownSourcesSteps());
+/** The same in pieces (jobs/pace.js); after it ownSources() answers at once. */
+export function* ownSourcesSteps() {
   if (!baseCache) {
-    const files = unzipSync(base64ToBytes(OWN_SOURCES));
+    const files = yield* unzipSteps(yield* fromBase64Steps(OWN_SOURCES));
     baseCache = Object.fromEntries(Object.keys(files).map((p) => [p, strFromU8(files[p])]));
   }
   return baseCache;
@@ -60,24 +64,31 @@ export const hasPackage = (name) => name in OWN_TABLE.packages;
 
 let transform = null;
 /** The compiler the script sandbox already carries, run here: by Hermes, so its loops need the same care as the code it compiles (loops.js). */
-function compiler() {
+function* compilerSteps() {
   if (!transform) {
+    const code = freshLoops(LANG_RUNTIMES.ts);
+    yield;
     const scope = {};
     // eslint-disable-next-line no-new-func
-    new Function("self", freshLoops(LANG_RUNTIMES.ts))(scope);
+    new Function("self", code)(scope);
     transform = scope.__sucrase.transform;
   }
   return transform;
 }
 
 /** { modules, problems } for these changes, on this build. `only`: just these files. */
-export function compileEdits(edits, only) {
-  return buildModules({
+export const compileEdits = (edits, only) => finish(compileSteps(edits, only));
+/** The same, one file at a time: yields { done, left }. */
+export function* compileSteps(edits, only) {
+  yield* ownSourcesSteps();
+  yield* compilerSteps();
+  yield;
+  return yield* buildSteps({
     edits,
     only,
     base: ownSources(),
     table: OWN_TABLE,
-    transform: compiler(),
+    transform,
     // The phone's engine reads it too, before it is allowed to run.
     // eslint-disable-next-line no-new-func
     check: (path, code) => void new Function("global", "require", "module", "exports", code),

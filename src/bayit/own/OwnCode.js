@@ -15,12 +15,17 @@ import CodeWorkspace from "../engine/editor/CodeWorkspace.js";
 import { exportIndex, importProblems, lineCol, projectSuggestions } from "../engine/editor/codeNav.js";
 import { CODE_COLORS } from "../engine/editor/codeTokens.js";
 import { useScriptHost } from "../engine/scripts/ScriptHost.js";
-import { isModule, isSource, planOwnUpdate, resolveFile, workletIn } from "./core.js";
+import { isModule, isSource, resolveFile, workletIn } from "./core.js";
 import {
-  bulkyPrints, compileEdits, dropEdits, editsAfterBuild, forgetFailure, hasPackage, inBuild, installEdits, nativeParts, ownSources, ownStatus, readEdits,
+  compileSteps, dropEdits, editsAfterBuild, forgetFailure, hasPackage, inBuild, installEdits, ownSources, ownSourcesSteps, ownStatus,
   restartBayit, runBuiltInCode, runPreviousCode, saveEdits,
 } from "./store.js";
-import { fetchProject, pickProjectFile, readProjectFile, shareProject } from "./files.js";
+import { pickProjectFile, shareProject } from "./files.js";
+import { bringUpdate, OWN_KEY, takeBrought } from "./bringUpdate.js";
+import { inPieces } from "../jobs/pace.js";
+import { isLive } from "../jobs/queue.js";
+import { jobs, useJob } from "../jobs/jobs.js";
+import { JobLine } from "../jobs/JobsScreen.js";
 
 const SHOWN = 6;
 const list = (names) => names.slice(0, SHOWN).join("\n") + (names.length > SHOWN ? `\n${t("ועוד {0}", names.length - SHOWN)}` : "");
@@ -170,8 +175,14 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
   const [busy, setBusy] = useState(null);
   const [editor, setEditor] = useState(null); // open: { path?, line?, col? }
   const workspace = useRef(null);
+  // The built-in code is opened once, in pieces, before anything here needs it.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (visible && !opened) inPieces(ownSourcesSteps()).then(() => setOpened(true));
+  }, [visible, opened]);
   // Reading and comparing every change takes a moment: only after something changed.
-  const status = useMemo(() => (visible ? ownStatus() : null), [visible, version]);
+  const status = useMemo(() => (visible && opened ? ownStatus() : null), [visible, opened, version]);
+  const job = useJob(OWN_KEY);
   const again = () => refresh((n) => n + 1);
 
   /** Long work after the page had a moment to say what it does. */
@@ -195,7 +206,7 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
   /** Compiles, saves and opens בית again with these changes. */
   const run = (files, label) =>
     work(t("מכין את הקוד…"), async () => {
-      const { modules, problems } = compileEdits(files);
+      const { modules, problems } = await inPieces(compileSteps(files));
       if (problems.length) {
         const first = problems[0];
         const there = isModule(first.path) && !isMadeByScript(first.path);
@@ -208,11 +219,16 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
       return restart();
     });
 
-  const load = async (get, label) => {
-    const got = await work(label, get);
-    if (!got) return;
-    const plan = planOwnUpdate({ files: got.files, base: ownSources(), bulky: bulkyPrints(), edits: status?.edits.files || readEdits().files, native: nativeParts() });
-    if (plan.problem) return Alert.alert(t("הקוד לא נטען"), t("אין בקובץ קוד של בית."));
+  const fromFile = async () => {
+    try {
+      const file = await pickProjectFile();
+      if (file) bringUpdate(file);
+    } catch (e) {
+      Alert.alert(t("שגיאה"), String(e?.message || e));
+    }
+  };
+  /** A version that came (bringUpdate.js): what is in it, and whether to run it. */
+  const askAbout = ({ name, plan, ready }) => {
     // A few files go on top of the changes made so far, so those come to this build first.
     if (!plan.whole && ownStatus().stale) return putOnNewBuild();
     const names = Object.keys(plan.edits);
@@ -222,8 +238,6 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
         ...(ownStatus().running ? [{ text: t("חזרה לקוד המובנה"), onPress: goBuiltIn }] : []),
       ]);
     }
-    const ready = await work(t("בודק את הקוד…"), async () => compileEdits(plan.edits));
-    if (!ready) return;
     // Code that can't run on the parts this build has is not loaded at all.
     if (ready.problems.length) {
       return Alert.alert(t("הקוד לא נטען"), [t("הוא לא מתאים לבנייה שמותקנת. צריך להתקין בנייה חדשה, או לתקן את הקובץ:"), list(ready.problems.map(problemText))].join("\n"));
@@ -237,14 +251,15 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
       "",
       t("הקוד ירוץ עם גישה לכל מה שיש בבית, כולל ההתחברויות השמורות."),
       t("אם הוא לא יגיע למסך הראשון, בית תחזור לבד לקוד הקודם בפתיחה הבאה."),
+      jobs.list().some((j) => isLive(j)) ? t("בית תיפתח מחדש, אז הורדות שרצות עכשיו ייעצרו. אפשר להמשיך אותן אחר כך במסך ההורדות.") : null,
     ].filter((x) => x !== null);
-    Alert.alert(t("לטעון את הקוד מ-{0}?", got.name || t("הקובץ")), lines.join("\n"), [
+    Alert.alert(t("לטעון את הקוד מ-{0}?", name || t("הקובץ")), lines.join("\n"), [
       { text: t("ביטול"), style: "cancel" },
       {
         text: t("טעינה והפעלה"),
         onPress: () =>
           work(t("מכין את הקוד…"), async () => {
-            installEdits(saveEdits(plan.edits, got.name || null), ready.modules);
+            installEdits(saveEdits(plan.edits, name || null), ready.modules);
             return restart();
           }),
       },
@@ -255,8 +270,16 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
   useEffect(() => {
     if (!visible || !importUri) return;
     onImported?.();
-    load(async () => ({ name: decodeURIComponent(String(importUri).split("?")[0].split("/").pop() || ""), files: await readProjectFile(importUri) }), t("קורא את הקובץ…"));
+    bringUpdate({ uri: importUri, name: decodeURIComponent(String(importUri).split("?")[0].split("/").pop() || "") });
   }, [visible, importUri]);
+
+  // What came while this page was open, or before it was opened from the list of downloads.
+  useEffect(() => {
+    if (!visible || !status || job?.state !== "done") return;
+    const came = takeBrought();
+    jobs.clear(job.id);
+    if (came) askAbout(came);
+  }, [visible, !!status, job?.state, job?.id]);
 
   const goBuiltIn = () =>
     work(t("חוזר לקוד המובנה…"), async () => {
@@ -373,8 +396,9 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
 
           <View style={[styles.card, { marginTop: 16 }]}>
             <Row icon="share-outline" label={t("שיתוף בית")} sub={t("כל הקוד של בית בקובץ אחד, עם השינויים. בלי המידע, ההתחברויות והאפליקציות שלך.")} onPress={() => work(t("מכין קובץ לשיתוף…"), () => shareProject(edits.files))} testID="own-code-share" />
-            <Row icon="document-attach-outline" label={t("עדכון בית מקובץ")} sub={t("קובץ שמישהו שיתף, או zip של הפרויקט")} onPress={() => load(pickProjectFile, t("קורא את הקובץ…"))} testID="own-code-file" />
-            <Row icon="logo-github" label={t("עדכון בית מ-GitHub")} sub={t("הקוד האחרון מעמוד הפרויקט, בלי להתקין מחדש")} onPress={() => load(fetchProject, t("מוריד מ-GitHub…"))} testID="own-code-github" />
+            <Row icon="document-attach-outline" label={t("עדכון בית מקובץ")} sub={t("קובץ שמישהו שיתף, או zip של הפרויקט")} onPress={isLive(job) ? undefined : fromFile} testID="own-code-file" />
+            <Row icon="logo-github" label={t("עדכון בית מ-GitHub")} sub={t("הקוד האחרון מעמוד הפרויקט, בלי להתקין מחדש")} onPress={isLive(job) ? undefined : () => bringUpdate()} testID="own-code-github" />
+            {job && job.state !== "done" ? <JobLine jobKey={OWN_KEY} style={{ paddingHorizontal: 14, paddingVertical: 10 }} /> : null}
             <Row icon="code-slash-outline" label={t("עריכת הקוד של בית")} sub={t("כל המסכים והקבצים, בעורך הקוד")} onPress={() => (status.stale ? putOnNewBuild() : setEditor({}))} last testID="own-code-edit" />
           </View>
 
@@ -433,7 +457,12 @@ export default function OwnCode({ visible, onClose, importUri, onImported }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={() => { workspace.current?.flush(); editor ? setEditor(null) : onClose(); }}>
       <SafeAreaView style={[styles.sheet, { paddingBottom: insets.bottom ? 0 : 8 }, editor && { backgroundColor: codeColors.bg }]} testID="own-code">
-        {!visible ? null : editor ? (
+        {!visible ? null : !status ? (
+          <>
+            <Header left={t("סגירה")} onLeft={onClose} title={t("הקוד של בית")} />
+            <ActivityIndicator color={T.accent} style={{ marginTop: 40 }} />
+          </>
+        ) : editor ? (
           <Editor work={workspace} edits={status.edits.files} start={editor.path ? editor : undefined} onSave={saveAll} onRun={(files) => run(files)} canRun={status.waiting} onClose={() => setEditor(null)} />
         ) : (
           page()

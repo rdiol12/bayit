@@ -13,6 +13,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { loadAppPackages } from "../appPackages.js";
 import { neededBy, extrasFor, offerFor, awayFrom } from "../appInstall.js";
 import { InstallScreen, InstallOffer } from "../InstallNeeds.js";
+import { screenPace } from "../../jobs/pace.js";
 import { describeNative } from "../native/nativeBridge.js";
 
 // What the native packages of this build have (read once).
@@ -371,7 +372,7 @@ export function ReactAppBlock({ code, height, lang = "jsx", engine, data: screen
     // and its npm packages are read too.
     // An app that came without its packages (shared, from a backup) says so first.
     const record = mini?.record;
-    const ready = record ? neededBy(record, lang, { used: true }).catch(() => []) : Promise.resolve([]);
+    const ready = record ? neededBy(record, lang, { used: true, pace: screenPace }).catch(() => []) : Promise.resolve([]);
     ready.then((list) => {
       if (gone) return undefined;
       if (list.length && !openAnyway.current) return setNeeds(list);

@@ -4,7 +4,7 @@
  * what the code already imports, files (.tgz, .patch), and what waits for a
  * build. All of the installing is in appInstall.js; onChange saves the list.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, StyleSheet } from "react-native";
 import Text from "../../shared/i18n/Text";
 import Ionicons from "../../shared/i18n/Ionicons";
@@ -15,7 +15,12 @@ import { cleanPatches } from "./miniApps.js";
 import { installPackage, parsePatches, npmGetter, sizeOf, buildListText, searchNpm, lockOf } from "./packages.js";
 import { loadAppPackages, saveAppPackages, packageList } from "./appPackages.js";
 import { nativeVersions } from "./native/nativeBridge.js";
-import { appLang, neededBy, installNeeded, addNpm, removeNpm, addPython, removePython, unlisted, updatesOf, versionsOf, installOffer } from "./appInstall.js";
+import { appLang, neededBy, removeNpm, removePython, unlisted, updatesOf, versionsOf } from "./appInstall.js";
+import { screenPace } from "../jobs/pace.js";
+import { isLive, needsUser } from "../jobs/queue.js";
+import { useJob, useJobEnd } from "../jobs/jobs.js";
+import { appKey, installPackages, said } from "../jobs/appJobs.js";
+import { JobLine } from "../jobs/JobsScreen.js";
 
 const compact = (n) => (n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
 const safePatches = (text) => {
@@ -48,6 +53,7 @@ export default function PackagesCard({ app, onChange }) {
   const [kind, setKind] = useState(python ? "py" : "npm");
   const [pkgs, setPkgs] = useState(null);
   const [needs, setNeeds] = useState([]);
+  const [imports, setImports] = useState([]);
   const [spec, setSpec] = useState("");
   const [found, setFound] = useState(null); // search results
   const [choosing, setChoosing] = useState(null); // { kind, name, list }
@@ -57,11 +63,14 @@ export default function PackagesCard({ app, onChange }) {
   useEffect(() => {
     let live = true;
     loadAppPackages(app.id).then((p) => live && setPkgs({ ...p }));
-    neededBy(app).then((n) => live && setNeeds(n)).catch(() => {});
+    // It reads the code in pieces, and after it unlisted() answers at once.
+    neededBy(app, appLang(app), { pace: screenPace })
+      .then((n) => live && (setNeeds(n), setImports(unlisted(app))))
+      .catch(() => {});
     return () => {
       live = false;
     };
-  }, [app.id, app.packagesAt, app.packages, app.pyPackages]);
+  }, [app.id, app.packagesAt, app.packages, app.pyPackages, app.modules, app.layout]);
 
   const manifest = app.packages || {};
   const py = app.pyPackages || {};
@@ -70,16 +79,9 @@ export default function PackagesCard({ app, onChange }) {
   const native = useMemo(() => nativeVersions(), []);
   const nativeWanted = app.nativePackages || {};
   const waiting = Object.fromEntries(Object.entries(nativeWanted).filter(([n]) => !native[n]));
-  const imports = useMemo(() => {
-    try {
-      return unlisted(app);
-    } catch (e) {
-      return [];
-    }
-  }, [app]);
 
   const run = async (label, fn) => {
-    if (busy) return;
+    if (busy || working) return;
     setBusy(label);
     setNote(null);
     try {
@@ -90,46 +92,32 @@ export default function PackagesCard({ app, onChange }) {
       setBusy(null);
     }
   };
-  const step = (s) => setBusy(t("מוריד {0}", s));
-  const said = (r) =>
-    r.needsBuild
-      ? t("ל-{0} יש קוד Swift/Kotlin, אז היא נוספה לרשימה של הבנייה הבאה.", r.needsBuild)
-      : r.native
-        ? t("{0} כבר בגרסה הזו של בית ({1})", r.name, r.native)
-        : t("{0} {1} הותקנה. מעכשיו עובד גם בלי אינטרנט.", r.name, r.version);
-  const add = (which, text) =>
-    run(text, async () => {
-      const r = which === "py" ? await addPython(app, text, { onStep: step }) : await addNpm(app, text);
-      onChange(r.patch);
+  // Installing is a download (jobs/): it goes on when this page closes.
+  const job = useJob(appKey(app.id));
+  const working = isLive(job);
+  const asked = useRef(null); // what was pressed here: { which } for one package
+  useJobEnd(appKey(app.id), ({ value: r }) => {
+    const one = asked.current;
+    asked.current = null;
+    if (!r?.patch) return; // stopped, or failed: its line says why
+    onChange(r.patch);
+    if (one) {
       setSpec("");
       setFound(null);
       setChoosing(null);
-      setUpdates((u) => (u ? Object.fromEntries(Object.entries(u).filter(([k]) => k !== `${which}:${r.name}`)) : u));
-      setNote({ ok: said(r) });
-    });
-  const all = () =>
-    run(t("מתקין…"), async () => {
-      const r = await installNeeded(app, { onStep: step });
-      onChange(r.patch);
-      setNote(r.failed.length ? { error: r.failed.join("\n") } : { ok: t("כל החבילות הותקנו") });
-    });
-  // One after another: each starts from the app with the ones before it.
-  const addImports = () =>
-    run(t("מתקין…"), async () => {
-      let now = app;
-      const bad = [];
-      for (const o of imports) {
-        step(o.label);
-        try {
-          const r = await installOffer(now, o, { onStep: step });
-          now = { ...now, ...r.patch };
-          onChange(r.patch);
-        } catch (e) {
-          bad.push(`${o.label}: ${e?.message || e}`);
-        }
-      }
-      setNote(bad.length ? { error: bad.join("\n") } : { ok: t("כל החבילות הותקנו") });
-    });
+      setUpdates((u) => (u ? Object.fromEntries(Object.entries(u).filter(([k]) => k !== `${one.which}:${r.name}`)) : u));
+    }
+    setNote(r.failed?.length ? { error: r.failed.join("\n") } : { ok: said(r) || t("כל החבילות הותקנו") });
+  });
+  const install = (args, one = null) => {
+    if (busy || working) return;
+    asked.current = one;
+    setNote(null);
+    installPackages(app, args);
+  };
+  const add = (which, spec) => install({ op: which, spec }, { which });
+  const all = () => install({ op: "needed" });
+  const addImports = () => install({ op: "offers", offers: imports });
   const search = () =>
     run(t("מחפש…"), async () => {
       const list = await searchNpm((u, o) => fetch(u, o), spec);
@@ -170,13 +158,13 @@ export default function PackagesCard({ app, onChange }) {
         done.push(f.name);
       }
       for (const f of files.filter((x) => x.bytes)) {
-        const r = await installPackage(null, next, npmGetter((u, o) => fetch(u, o)), { bytes: f.bytes }, { patches: parsePatches(nextPatches.map((p) => p.text)) });
+        const r = await installPackage(null, next, npmGetter((u, o) => fetch(u, o)), { bytes: f.bytes }, { pace: screenPace, patches: parsePatches(nextPatches.map((p) => p.text)) });
         next = r.packages;
         nextManifest = { ...nextManifest, [r.name]: r.packages[r.name].version };
         done.push(`${r.name} ${r.packages[r.name].version}`);
       }
       if (!done.length) throw new Error(t("בוחרים קובץ ‎.tgz (חבילה) או ‎.patch (תיקון)"));
-      await saveAppPackages(app.id, next);
+      await saveAppPackages(app.id, next, screenPace);
       onChange({ packages: nextManifest, patches: nextPatches, packageLock: { ...(app.packageLock || {}), npm: lockOf(next) }, packagesAt: Date.now() });
       setNote({ ok: t("נוסף: {0}", done.join(", ")) });
     });
@@ -277,14 +265,16 @@ export default function PackagesCard({ app, onChange }) {
               accessibilityLabel={t("שם החבילה")}
             />
             {kind === "npm" ? (
-              <TouchableOpacity style={[styles.smallBtn, styles.smallBtnAlt, (!spec.trim() || busy) && { opacity: 0.5 }]} onPress={() => spec.trim() && search()} accessibilityLabel={t("חיפוש")}>
+              <TouchableOpacity style={[styles.smallBtn, styles.smallBtnAlt, (!spec.trim() || busy || working) && { opacity: 0.5 }]} onPress={() => spec.trim() && search()} accessibilityLabel={t("חיפוש")}>
                 <Ionicons name="search" size={16} color={T.accent} />
               </TouchableOpacity>
             ) : null}
-            <TouchableOpacity style={[styles.smallBtn, (!spec.trim() || busy) && { opacity: 0.5 }]} onPress={() => spec.trim() && add(kind, spec)}>
+            <TouchableOpacity style={[styles.smallBtn, (!spec.trim() || busy || working) && { opacity: 0.5 }]} onPress={() => spec.trim() && add(kind, spec)}>
               <Text style={styles.smallBtnText}>{t("התקנה")}</Text>
             </TouchableOpacity>
           </View>
+          {working || needsUser(job) ? <JobLine jobKey={appKey(app.id)} /> : null}
+          {working ? <Text style={styles.sub}>{t("אפשר לצאת מכאן, וזה ימשיך.")}</Text> : null}
           {busy ? (
             <View style={flip({ flexDirection: "row-reverse", gap: 8, alignItems: "center" })}>
               <ActivityIndicator size="small" />

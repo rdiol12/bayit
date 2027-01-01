@@ -9,12 +9,14 @@
  * Opening a shared file (.salaryapp.json) goes through the document picker.
  * Web has no files: these do nothing there.
  */
-import { toBase64 } from "./hash.js";
+import { fromBase64Steps, toBase64Steps } from "./hash.js";
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as DocumentPicker from "expo-document-picker";
-import { unzipSync, strFromU8 } from "fflate";
+import { strFromU8 } from "fflate";
+import { finish, screenPace, spread } from "../jobs/pace.js";
+import { unzipSteps } from "../jobs/unzip.js";
 import { appFileOf, moduleFileName, langFromFileName, cleanModuleName, buildMiniAppFile, miniAppFileName } from "./miniApps.js";
 import { t } from "../../shared/i18n";
 
@@ -54,6 +56,19 @@ const ensureDir = async (dir) => {
 };
 
 const lastWritten = new Map(); // id -> JSON written, so unchanged apps aren't rewritten
+const lastSeen = new Map(); // id -> the app object that was written: the same one needs no comparing
+
+// Folders of apps that are on their way in (jobs/appJobs.js): their files come a moment before the app itself.
+const held = new Map();
+/** Keeps this folder from being tidied away. Returns the function that lets go. */
+export function holdAppFolder(id) {
+  held.set(id, (held.get(id) || 0) + 1);
+  return () => {
+    const n = held.get(id) - 1;
+    if (n > 0) held.set(id, n);
+    else held.delete(id);
+  };
+}
 
 async function writeOneApp(app) {
   const dir = `${MINI_APPS_DIR}${app.id}/`;
@@ -100,6 +115,7 @@ export async function writeAppFolder(app) {
   await appsDirReady();
   await writeOneApp(app);
   lastWritten.delete(app.id);
+  lastSeen.delete(app.id);
 }
 
 /** The modules in one app's folder, as the terminal left them: [{ name, lang, code }]. */
@@ -113,22 +129,43 @@ export async function readAppModules(id) {
 }
 
 /** Writes the apps that changed since the last write, and removes folders of deleted ones. */
-export async function writeMiniAppFiles(apps) {
-  if (!native) return;
+export function writeMiniAppFiles(apps) {
+  if (!native) return Promise.resolve();
+  // One pass at a time; of the lists that came meanwhile only the last is written.
+  nextApps = apps;
+  writing =
+    writing ||
+    (async () => {
+      while (nextApps) {
+        const list = nextApps;
+        nextApps = null;
+        await writeApps(list);
+      }
+      writing = null;
+    })();
+  return writing;
+}
+let writing = null;
+let nextApps = null;
+async function writeApps(apps) {
   try {
     await appsDirReady();
     await ensureDir(MINI_APPS_DIR);
     const ids = new Set(apps.map((a) => a.id));
     for (const app of apps) {
+      if (lastSeen.get(app.id) === app) continue;
       const json = JSON.stringify(app);
-      if (lastWritten.get(app.id) === json) continue;
-      await writeOneApp(app);
-      lastWritten.set(app.id, json);
+      if (lastWritten.get(app.id) !== json) {
+        await writeOneApp(app);
+        lastWritten.set(app.id, json);
+      }
+      lastSeen.set(app.id, app);
     }
     for (const f of await FileSystem.readDirectoryAsync(MINI_APPS_DIR)) {
-      if (!ids.has(f) && /^m[0-9a-z]+$/.test(f)) {
+      if (!ids.has(f) && !held.has(f) && /^m[0-9a-z]+$/.test(f)) {
         await FileSystem.deleteAsync(`${MINI_APPS_DIR}${f}`, { idempotent: true });
         lastWritten.delete(f);
+        lastSeen.delete(f);
       }
     }
   } catch (e) {
@@ -183,14 +220,15 @@ export async function shareMiniAppFile(app) {
   return true;
 }
 
-/** Lets the user pick files. Resolves with [{ name, text }], or [] if canceled. */
-export async function pickTextFiles() {
+/** Lets the user pick files. Resolves with [{ name, text }], or [] if canceled. onPicked: before they are read. */
+export async function pickTextFiles(onPicked) {
   const result = await DocumentPicker.getDocumentAsync({
     type: ["application/json", "public.json", "text/plain", "application/zip", "*/*"],
     copyToCacheDirectory: true,
     multiple: true,
   });
   if (result.canceled) return [];
+  onPicked?.();
   const assets = result.assets || [result];
   const out = [];
   for (const asset of assets) {
@@ -231,27 +269,31 @@ const ASIDE = /(^|\/)(__MACOSX|\.|(node_modules|Pods|build|dist|coverage|android
  * The text files inside a .zip: [{ name: path, text }], and pictures, sounds and fonts as { name, dataUri } (folders and Mac extras skipped).
  * left gets the names of files of the app that were too big or of a kind that isn't taken.
  */
-export function textFilesInZip(bytes, left = []) {
+export const textFilesInZip = (bytes, left = []) => finish(textFilesSteps(bytes, left));
+function* textFilesSteps(bytes, left) {
   let all = 0;
-  const entries = unzipSync(bytes, {
-    filter: (f) => {
-      const name = f.name;
-      if (name.endsWith("/") || /(^|\/)(__MACOSX|node_modules\/)/.test(name)) return false;
-      const text = ENV_FILE.test(name) || ((TEXT_FILE.test(name) || IOS_FILE.test(name)) && !/(^|\/)\./.test(name));
-      const media = !text && mediaTypeOf(name) && !/(^|\/)\./.test(name);
-      if ((text && f.originalSize <= MAX_FILE) || (media && f.originalSize <= MAX_MEDIA)) {
-        // The sizes are the file's own word for it; nothing opens to more than it said.
-        all += f.originalSize;
-        if (all > MAX_ALL) throw new Error(t("הקובץ גדול מדי: בתוכו יותר מ-{0} MB", String(MAX_ALL / 1048576)));
-        return true;
-      }
-      if ((text || media || OTHER_FILE.test(name)) && !ASIDE.test(name) && !ENV_FILE.test(name)) left.push(name);
-      return false;
-    },
+  const entries = yield* unzipSteps(bytes, (f) => {
+    const name = f.name;
+    if (name.endsWith("/") || /(^|\/)(__MACOSX|node_modules\/)/.test(name)) return false;
+    const text = ENV_FILE.test(name) || ((TEXT_FILE.test(name) || IOS_FILE.test(name)) && !/(^|\/)\./.test(name));
+    const media = !text && mediaTypeOf(name) && !/(^|\/)\./.test(name);
+    if ((text && f.originalSize <= MAX_FILE) || (media && f.originalSize <= MAX_MEDIA)) {
+      // The sizes are the file's own word for it; nothing opens to more than it said.
+      all += f.originalSize;
+      if (all > MAX_ALL) throw new Error(t("הקובץ גדול מדי: בתוכו יותר מ-{0} MB", String(MAX_ALL / 1048576)));
+      return true;
+    }
+    if ((text || media || OTHER_FILE.test(name)) && !ASIDE.test(name) && !ENV_FILE.test(name)) left.push(name);
+    return false;
   });
-  return Object.keys(entries)
-    .sort()
-    .map((name) => (ENV_FILE.test(name) ? { name, text: publicOnly(strFromU8(entries[name])) } : TEXT_FILE.test(name) || IOS_FILE.test(name) ? { name, text: strFromU8(entries[name]) } : { name, dataUri: `data:${MEDIA[extOf(name)]};base64,${toBase64(entries[name])}` }));
+  const out = [];
+  for (const name of Object.keys(entries).sort()) {
+    if (ENV_FILE.test(name)) out.push({ name, text: publicOnly(strFromU8(entries[name])) });
+    else if (TEXT_FILE.test(name) || IOS_FILE.test(name)) out.push({ name, text: strFromU8(entries[name]) });
+    else out.push({ name, dataUri: `data:${MEDIA[extOf(name)]};base64,${yield* toBase64Steps(entries[name])}` });
+    yield;
+  }
+  return out;
 }
 
 /**
@@ -268,10 +310,10 @@ export async function readOutsideFile(uri, name = "", webFile = null) {
       const buf = webFile?.arrayBuffer ? await webFile.arrayBuffer() : await (await fetch(uri)).arrayBuffer();
       bytes = new Uint8Array(buf);
     } else {
-      bytes = base64ToBytes(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
+      bytes = await spread(fromBase64Steps(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 })), screenPace);
     }
     const left = [];
-    const files = textFilesInZip(bytes, left);
+    const files = await spread(textFilesSteps(bytes, left), screenPace);
     return { name: fileName, zip: true, files, ...(left.length ? { left } : {}) };
   }
   let text;
@@ -322,6 +364,7 @@ export async function pickPluginFiles() {
 export async function deleteMiniAppFolder(id) {
   if (!native || typeof id !== "string" || !/^[\w-]+$/.test(id)) return;
   lastWritten.delete(id);
+  lastSeen.delete(id);
   await appsDirReady();
   await FileSystem.deleteAsync(`${MINI_APPS_DIR}${id}`, { idempotent: true });
 }

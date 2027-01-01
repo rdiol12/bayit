@@ -14,8 +14,13 @@ import { MONO } from "../../shared/monoFont.js";
 import { isKnownBlockType } from "../engine/registry.js";
 import { listAppFiles } from "../engine/appFiles.js";
 import { tokenize, CODE_COLORS } from "../engine/editor/codeTokens.js";
-import { neededBy, installNeeded, appLang } from "../engine/appInstall.js";
-import { addedApp, appFromStore, reachOf, updatedApp } from "./pack.js";
+import { appLang } from "../engine/appInstall.js";
+import { inPieces } from "../jobs/pace.js";
+import { isLive, needsUser } from "../jobs/queue.js";
+import { useJob } from "../jobs/jobs.js";
+import { addFromStore, appKey, rememberStoreFile, storeKey, updateFromStore } from "../jobs/appJobs.js";
+import { JobLine, JobsButton, JobsList, JobsStrip } from "../jobs/JobsScreen.js";
+import { appFromStoreSteps, changedSteps, reachSteps } from "./pack.js";
 import { ask, loadSession, saveSession } from "./client.js";
 import { storeSettings, storeWebLink } from "./link.js";
 import { Button, Counts, Header, Row, styles, Tile } from "./parts.js";
@@ -48,21 +53,6 @@ const REASONS = [
   ["copied", "העתקה של אפליקציה אחרת"],
   ["broken", "לא עובדת"],
 ];
-
-/** Downloads what an app asks for: npm and Python packages, a language. Returns what to say, or null. */
-async function addPackages(app) {
-  try {
-    if (!(await neededBy(app)).length) return { app, note: null };
-    const { patch, failed } = await installNeeded(app);
-    const missing = [...failed, ...Object.keys(patch.nativePackages || {}).filter((n) => !app.nativePackages?.[n])];
-    return {
-      app: { ...app, ...patch },
-      note: missing.length ? t("החבילות האלה לא הותקנו: {0}. אפשר לנסות שוב בעמוד האפליקציה.", missing.join(", ")) : null,
-    };
-  } catch (e) {
-    return { app, note: String(e?.message || e) };
-  }
-}
 
 /** A file of an app, to read. */
 function CodePage({ file }) {
@@ -115,6 +105,19 @@ const AppRow = ({ app, onPress, note }) => (
     {note ? <Text style={[styles.small, { color: T.accent, fontWeight: "700" }]}>{note}</Text> : null}
   </TouchableOpacity>
 );
+
+/** An app with a newer version. While it comes, how much came. */
+function UpdateRow({ update, onPress, last }) {
+  const key = appKey(update.local.id);
+  const job = useJob(key);
+  const shown = isLive(job) || needsUser(job);
+  return (
+    <>
+      <Row icon="arrow-up-circle-outline" label={update.local.name} sub={shown ? null : t("עדכון")} onPress={isLive(job) ? undefined : onPress} last={last || shown} testID={`store-update-${update.id}`} />
+      {shown ? <JobLine jobKey={key} style={[{ paddingHorizontal: 14, paddingBottom: 12 }, last ? null : styles.rowBorder]} /> : null}
+    </>
+  );
+}
 
 /** The list, with a search that follows the typing. */
 function Browse({ address, installed, updates, onOpen, onUpdate }) {
@@ -175,7 +178,7 @@ function Browse({ address, installed, updates, onOpen, onUpdate }) {
                 <Text style={styles.group}>{t("יש גרסה חדשה")}</Text>
                 <View style={styles.card}>
                   {updates.map((u, i) => (
-                    <Row key={u.local.id} icon="arrow-up-circle-outline" label={u.local.name} sub={t("עדכון")} onPress={() => onUpdate(u)} last={i === updates.length - 1} testID={`store-update-${u.id}`} />
+                    <UpdateRow key={u.local.id} update={u} onPress={() => onUpdate(u)} last={i === updates.length - 1} />
                   ))}
                 </View>
               </View>
@@ -209,7 +212,9 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
         if (!token) return;
         // Its maker can open it before it was approved.
         const f = await ask(address, `/v1/apps/${id}/file?version=${a.version || a.versions[0]?.n || 1}`, { token, seconds: 60 });
-        if (live) setText(f.file);
+        if (!live) return;
+        rememberStoreFile(id, a.version || a.versions[0]?.n || 1, f.file); // so that adding it doesn't bring it again
+        setText(f.file);
       } catch (e) {
         if (!live) return;
         if (e.code === "sign_in") onSignedOut();
@@ -221,15 +226,27 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
     };
   }, [id, address, token]);
 
-  const read = useMemo(() => {
-    if (!text) return null;
-    try {
-      const { app, missing } = appFromStore(text, isKnownBlockType);
-      return { app, missing, reach: reachOf(app), files: listAppFiles(app).filter((f) => f.kind !== "manifest") };
-    } catch (e) {
-      return { problem: t(e.message) };
-    }
+  // A big app is read in pieces, so the page stays alive.
+  const [read, setRead] = useState(null);
+  useEffect(() => {
+    if (!text) return undefined;
+    let live = true;
+    (async () => {
+      try {
+        const { app, missing } = await inPieces(appFromStoreSteps(text, isKnownBlockType));
+        const reach = await inPieces(reachSteps(app));
+        if (live) setRead({ app, missing, reach, files: listAppFiles(app).filter((f) => f.kind !== "manifest") });
+      } catch (e) {
+        if (live) setRead({ problem: t(e.message) });
+      }
+    })();
+    return () => {
+      live = false;
+    };
   }, [text]);
+  // Adding and updating are downloads (jobs/): they go on when this page closes.
+  const jobKey = local ? appKey(local.id) : storeKey(id);
+  const job = useJob(jobKey);
 
   const work = async (key, fn) => {
     setBusy(key);
@@ -272,7 +289,13 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
       </View>
       {info.about ? <Text style={styles.text}>{info.about}</Text> : null}
 
-      {!token ? (
+      {isLive(job) || needsUser(job) || job?.warn ? (
+        <View style={[styles.card, { padding: 14, gap: 8 }]}>
+          <JobLine jobKey={jobKey} />
+          {isLive(job) ? <Text style={styles.small}>{t("אפשר לצאת מכאן, וזה ימשיך.")}</Text> : null}
+        </View>
+      ) : null}
+      {isLive(job) ? null : !token ? (
         <Button label={t("כניסה כדי להוסיף ולקרוא את הקוד")} icon="person-outline" onPress={onSignIn} testID="store-sign-in" />
       ) : local && !newer ? (
         <Button label={t("פתיחה")} icon="play" onPress={() => onOpenApp(local.id)} testID="store-open" />
@@ -280,8 +303,8 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
         <Button
           label={newer ? t("עדכון לגרסה {0}", info.version) : t("הוספה לבית")}
           icon={newer ? "arrow-up-circle" : "add-circle"}
-          busy={busy === "add" || (!read && !error)}
-          onPress={read?.app && !tooBig ? () => work("add", () => (newer ? onUpdate({ id, version: info.version, local, text }) : onAdd(info, read.app))) : undefined}
+          busy={!read && !error}
+          onPress={read?.app && !tooBig ? () => (newer ? onUpdate({ id, version: info.version, local }) : onAdd(info)) : undefined}
           testID="store-add"
         />
       )}
@@ -365,7 +388,7 @@ const linesOf = (code) => {
   return n === 1 ? t("שורה אחת") : t("{0} שורות", n);
 };
 
-export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAppId, startTab, onLinkOpened, onChangeStore, onAddApp, onSaveApp, onOpenApp }) {
+export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAppId, startTab, onLinkOpened, onChangeStore, onSaveApp, onOpenApp }) {
   const { address, favorites } = storeSettings(fullConfig);
   const [session, setSession] = useState(undefined); // undefined while it is read
   const [tab, setTab] = useState("browse");
@@ -421,43 +444,22 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
     setSession(s);
   };
 
-  const add = async (info, app) => {
-    const { app: ready, note } = await addPackages(app);
-    // The name and picture that the store shows are the ones in the file.
-    const next = addedApp(ready, { id: info.id, version: info.version || info.versions[0].n, by: info.by });
-    onAddApp(next);
-    ask(address, `/v1/apps/${info.id}/added`, { token: session.token, body: {} }).catch(() => {});
-    Alert.alert(t("{0} נוספה לבית", next.name), note || undefined, [
-      { text: t("סגירה"), style: "cancel" },
-      { text: t("פתיחה"), onPress: () => openLocal(next.id) },
+  const signInFirst = () => {
+    setTab("mine");
+    setStack([]);
+  };
+  const add = (info) => (session ? addFromStore(address, info) : signInFirst());
+  const update = async ({ id, version, local }) => {
+    if (!session) return signInFirst();
+    const go = () => updateFromStore(address, { id, version, local });
+    if (!(await inPieces(changedSteps(local)))) return go();
+    return Alert.alert(t("לעדכן את {0}?", local.name), t("שיניתם את הקוד שלה בטלפון, והעדכון יחליף אותו."), [
+      { text: t("ביטול"), style: "cancel" },
+      { text: t("עדכון"), onPress: go },
     ]);
   };
-
-  const update = async ({ id, version, local, text }) => {
-    if (!session) {
-      setTab("mine");
-      return setStack([]);
-    }
-    try {
-      const file = text || (await ask(address, `/v1/apps/${id}/file?version=${version}`, { token: session.token, seconds: 60 })).file;
-      const plan = updatedApp(local, file, version, isKnownBlockType);
-      if (plan.problem) throw new Error(t(plan.problem));
-      const install = async () => {
-        const { app, note } = await addPackages(plan.app);
-        onSaveApp({ ...app, savedAt: Date.now() });
-        setUpdates((list) => list.filter((u) => u.local.id !== local.id));
-        Alert.alert(t("{0} עודכנה", app.name), note || t("הנתונים שלה וההתחברויות נשארו."));
-      };
-      if (!plan.changed) return install();
-      return Alert.alert(t("לעדכן את {0}?", local.name), t("שיניתם את הקוד שלה בטלפון, והעדכון יחליף אותו."), [
-        { text: t("ביטול"), style: "cancel" },
-        { text: t("עדכון"), onPress: install },
-      ]);
-    } catch (e) {
-      if (e.code === "sign_in") signIn(null);
-      return Alert.alert(t("העדכון לא הותקן"), String(e?.message || e));
-    }
-  };
+  // One that was updated is not waiting any more.
+  const waiting = updates.filter((u) => (apps.find((a) => a.id === u.local.id)?.store?.version || 0) < u.version);
 
   const isFavorite = (id) => favorites.some((f) => f.id === id);
   const toggleFavorite = (a) =>
@@ -470,6 +472,15 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
   const page = () => {
     if (session === undefined) return <View style={styles.body}><ActivityIndicator color={T.accent} /></View>;
     if (top?.file) return <CodePage file={top.file} />;
+    if (top?.jobs)
+      return (
+        <JobsList
+          leave={(run) => {
+            onClose();
+            setTimeout(run, 450);
+          }}
+        />
+      );
     if (top?.app)
       return (
         <AppPage
@@ -502,17 +513,19 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
       );
     if (tab === "mine")
       return <Mine address={address} session={session} onSession={signIn} apps={apps} onSaveApp={onSaveApp} onOpen={(id) => push({ app: id })} />;
-    return <Browse address={address} installed={localOf} updates={updates} onOpen={(id) => push({ app: id })} onUpdate={update} />;
+    return <Browse address={address} installed={localOf} updates={waiting} onOpen={(id) => push({ app: id })} onUpdate={update} />;
   };
 
-  const title = top?.file ? top.file.name : top?.app ? "" : t("חנות האפליקציות");
+  const title = top?.file ? top.file.name : top?.jobs ? t("הורדות ועדכונים") : top?.app ? "" : t("חנות האפליקציות");
+  const openJobs = () => push({ jobs: true });
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={top ? pop : onClose}>
       <SafeAreaView style={styles.sheet} testID="store">
         {visible ? (
           <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-            <Header title={title} left={top ? t("חזרה") : t("סגירה")} onLeft={top ? pop : onClose} />
+            <Header title={title} left={top ? t("חזרה") : t("סגירה")} onLeft={top ? pop : onClose} right={top?.jobs ? null : <JobsButton plain onPress={openJobs} />} />
             <View style={{ flex: 1 }}>{page()}</View>
+            {top ? null : <JobsStrip onPress={openJobs} style={{ marginHorizontal: 16, marginVertical: 8 }} />}
             {!top ? (
               <View style={styles.tabs}>
                 {TABS.map((x) => (

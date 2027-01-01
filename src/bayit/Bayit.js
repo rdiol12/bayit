@@ -133,6 +133,9 @@ import IpaApps from "./IpaApps.js";
 import OwnCode from "./own/OwnCode.js";
 import { canChangeOwnCode, ownNews } from "./own/store.js";
 import StoreScreen from "./store/StoreScreen.js";
+import JobsScreen from "./jobs/JobsScreen.js";
+import { setJobHost, startJobs } from "./jobs/jobs.js";
+import "./jobs/appJobs.js";
 import { storeAppFromLink, storeRoomFromLink, storeSettings } from "./store/link.js";
 import { connectRooms, keepInvite } from "./store/rooms.js";
 import { isBayitCode } from "./own/core.js";
@@ -948,6 +951,18 @@ export default function App() {
       .then((e) => e && Alert.alert(tr("האפליקציה לא נפתחה"), tr("{0} חזר במקום. הסיבה: {1}", appName(), e)))
       .catch(() => {});
   }, []);
+  // Downloads and updates (jobs/): they belong to no screen, and change apps through here.
+  const [jobsOpen, setJobsOpen] = useState(false);
+  setJobHost({
+    get: (id) => findMiniApp(fullConfigRef.current, id),
+    add: (app) => updateFullConfig((c) => saveMiniApp(c, app)),
+    change: changeMiniApp,
+    open: openMiniAppById,
+    openOwnCode: () => setOwnCode({}),
+  });
+  useEffect(() => {
+    if (settingsLoaded) startJobs();
+  }, [settingsLoaded]);
   // בית's own code: its page, and what happened to it since the last launch.
   const [ownCode, setOwnCode] = useState(null); // { importUri? } while the page is open
   useEffect(() => {
@@ -1494,6 +1509,7 @@ export default function App() {
                 }}
                 onManageApps={() => setMiniManager({})}
                 onOpenStore={storeSettings(fullConfig).on ? () => setStoreOpen({}) : null}
+                onOpenJobs={() => setJobsOpen(true)}
                 openCount={openIds.length}
                 onOpenSwitcher={() => setSwitcherOpen(true)}
                 // בית's own settings; the salary app's settings are inside it.
@@ -1611,6 +1627,7 @@ export default function App() {
               onImported={() => setOwnCode((s) => (s ? { ...s, importUri: null } : s))}
               onClose={() => setOwnCode(null)}
             />
+            <JobsScreen visible={jobsOpen} onClose={() => setJobsOpen(false)} />
             <StoreScreen
               visible={!!storeOpen && storeSettings(fullConfig).on}
               fullConfig={fullConfig}
@@ -1619,7 +1636,6 @@ export default function App() {
               startTab={storeOpen?.tab}
               onLinkOpened={() => setStoreOpen((s) => (s ? {} : s))}
               onChangeStore={changeStore}
-              onAddApp={(app) => updateFullConfig((c) => saveMiniApp(c, app))}
               onSaveApp={(app) => updateFullConfig((c) => saveMiniApp(c, app))}
               onOpenApp={(id) => openMiniAppById(id)}
               onClose={() => setStoreOpen(null)}

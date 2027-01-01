@@ -9,13 +9,16 @@ import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, TouchableOpaci
 import Text from "../../../shared/i18n/Text";
 import { t, appName } from "../../../shared/i18n";
 import { darkTheme as T, themedStyles } from "../../../shared/theme.js";
-import { isKnownBlockType } from "../registry.js";
-import { buildMiniAppFile, MiniAppFileError } from "../miniApps.js";
+import { buildMiniAppFile } from "../miniApps.js";
 import { loadAppPackages, saveAppPackages } from "../appPackages.js";
 import { shareMiniAppFile } from "../miniAppFiles.js";
 import { createAppQrCollector, encodeAppQr } from "../qr.js";
-import { packApp, openPacked, openAppText, howToShow, nearLink, readAddLink } from "../appLink.js";
-import { canSendNearby, offerApp, stopOffer, getNearby, stopGetting, onNearby } from "../nearby.js";
+import { packApp, howToShow, nearLink, readAddLink } from "../appLink.js";
+import { canSendNearby, offerApp, stopOffer, stopGetting, onNearby } from "../nearby.js";
+import { fetchApp, problem, reasonText, receiveApp, QR_KEY } from "./receiveApp.js";
+import { screenPace } from "../../jobs/pace.js";
+import { isLive, shareOf } from "../../jobs/queue.js";
+import { jobs, useJob } from "../../jobs/jobs.js";
 import { QrShowModal, QrScanModal } from "./QrModals.js";
 
 // ---------- showing ----------
@@ -109,42 +112,9 @@ export function AppQrModal({ visible, app, onClose }) {
 
 // ---------- getting ----------
 
-/** Why it didn't come, and what to do. */
-const reasonText = (e) => {
-  if (e instanceof MiniAppFileError) return t(e.message);
-  switch (e?.code) {
-    case "closed":
-      return t("הקוד כבר לא פתוח בטלפון השני. פותחים אותו שם שוב, וסורקים.");
-    case "changed":
-      return t("מה שהגיע הוא לא האפליקציה של הקוד הזה, ולכן היא לא נוספה. פותחים קוד חדש בטלפון השני וסורקים שוב.");
-    case "cut":
-      return t("החיבור נקטע באמצע. מקרבים את הטלפונים ומנסים שוב.");
-    case "newer":
-      return t("הקוד נעשה בגרסה חדשה יותר של {0}. צריך לעדכן את {0} כאן.", appName());
-    case "bad":
-      return t("הקוד לא נקרא. פותחים קוד חדש בטלפון השני וסורקים שוב.");
-    case "unreachable":
-      return t("הטלפונים לא רואים זה את זה. מחברים את שניהם לאותו Wi-Fi, או את אחד לנקודה החמה של השני. ברשת שחוסמת את זה, בטלפון השני בוחרים \"כמה קודים\".");
-    case "old":
-      return t("בגרסה הזו של {0} אי אפשר לקבל אפליקציה גדולה בקוד אחד. בטלפון השני בוחרים \"כמה קודים\", או מתקינים כאן גרסה חדשה.", appName());
-    default:
-      return t(String(e?.message || e));
-  }
-};
-const problem = (code) => Object.assign(new Error(code), { code });
-
-/** { app, installed } from what readAddLink gave, or from the text of codes scanned one after another. */
-async function fetchApp(link) {
-  if (link.text) return openAppText(link.text, isKnownBlockType);
-  if (link.packed) return openPacked(link.packed, isKnownBlockType);
-  if (!link.near) throw problem(link.newer ? "newer" : "bad");
-  if (!canSendNearby()) throw problem("old");
-  return openPacked(await getNearby(link.near), isKnownBlockType);
-}
-
 /** Puts it in בית: its packages first, so it can open right away. */
 async function keep({ app, installed }, onAdd) {
-  if (Object.keys(installed || {}).length) await saveAppPackages(app.id, installed);
+  if (Object.keys(installed || {}).length) await saveAppPackages(app.id, installed, screenPace);
   onAdd(app);
 }
 
@@ -203,7 +173,9 @@ function FetchPanel({ state, onRetry, onScanAgain, color }) {
             ? t("האפליקציה מגיעה: {0}%", Math.round(state.share * 100))
             : t("מביא את האפליקציה מהטלפון השני…")}
       </Text>
+      {state.leave ? <Text style={[text, { fontSize: 14, opacity: 0.8 }]}>{t("אפשר לסגור את המסך הזה, וזה ימשיך.")}</Text> : null}
       {state.asks ? <PanelButton label={t("פתיחת ההגדרות")} onPress={() => Linking.openSettings().catch(() => {})} /> : null}
+      {state.leave ? <PanelButton label={t("ביטול")} onPress={onScanAgain} /> : null}
     </View>
   );
 }
@@ -214,26 +186,43 @@ const PanelButton = ({ label, onPress }) => (
 );
 
 /**
- * Scans an app's code, or several, and adds the app by itself: onAdd(app).
+ * Scans an app's code, or several, and adds the app by itself.
  * The person chose to scan here, so there is no question; the app has no
  * permissions until they allow them. A code that leads to an app in the store
  * opens its page there: storeLink(text) gives what to run, or null.
  */
-export function AppScanModal({ visible, onAdd, onClose, onOpenApp, storeLink }) {
+export function AppScanModal({ visible, onClose, onOpenApp, storeLink }) {
   const collector = useRef(null);
   if (!collector.current) collector.current = createAppQrCollector();
-  const get = useFetchApp(async (got) => {
-    await keep(got, onAdd);
-    onClose();
-    Alert.alert(t("{0} נוספה", got.app.name), t("היא מחכה במסך הבית של {0}.", appName()), [
-      { text: t("סגירה"), style: "cancel" },
-      { text: t("פתיחה"), onPress: () => onOpenApp(got.app.id) },
-    ]);
-  });
+  // The app comes as a download (jobs/): closing the scanner doesn't stop it.
+  const [mine, setMine] = useState(null); // { id, link } of what was scanned here
+  const found = useJob(QR_KEY);
+  const job = mine && found?.id === mine.id ? found : null;
+  const [asks, setAsks] = useState(false);
+  const shown = useRef(visible);
+  shown.current = visible;
   useEffect(() => {
     if (visible) collector.current.reset();
-    else get.stop();
+    else setMine(null);
   }, [visible]);
+  useEffect(() => onNearby((e) => (e.what === "permission" ? setAsks(true) : e.what === "getting" ? setAsks(false) : null)), []);
+  const get = async (link) => {
+    const id = receiveApp(link);
+    setMine({ id, link });
+    setAsks(false);
+    const { value: app } = await jobs.result(id);
+    if (!app || !shown.current) return; // the list of downloads says it
+    onClose();
+    Alert.alert(t("{0} נוספה", app.name), t("היא מחכה במסך הבית של {0}.", appName()), [
+      { text: t("סגירה"), style: "cancel" },
+      { text: t("פתיחה"), onPress: () => onOpenApp(app.id) },
+    ]);
+  };
+  const again = () => {
+    if (isLive(job)) jobs.cancel(job.id);
+    setMine(null);
+  };
+  const state = !job ? null : job.state === "failed" ? { link: mine.link, error: job.error } : isLive(job) ? { link: mine.link, going: true, asks, share: shareOf(job) || 0, leave: true } : null;
 
   const accept = (data) => {
     const store = storeLink?.(data);
@@ -245,7 +234,7 @@ export function AppScanModal({ visible, onAdd, onClose, onOpenApp, storeLink }) 
   };
   // Codes one after another end in the app file's own text (qr.js).
   const onScanned = ({ link, text, store }) => {
-    if (!store) return get.run(link || { text });
+    if (!store) return get(link || { text });
     onClose();
     return store();
   };
@@ -257,7 +246,7 @@ export function AppScanModal({ visible, onAdd, onClose, onOpenApp, storeLink }) 
       onClose={onClose}
       hint={t("מכוונים את המצלמה לקוד QR של אפליקציה")}
       wrongHint={t("זה לא קוד של אפליקציה")}
-      panel={get.state ? <FetchPanel state={get.state} color="#fff" onRetry={() => get.run(get.state.link)} onScanAgain={get.stop} /> : null}
+      panel={state ? <FetchPanel state={state} color="#fff" onRetry={() => get(state.link)} onScanAgain={again} /> : null}
     />
   );
 }
