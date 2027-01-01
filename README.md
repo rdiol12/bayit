@@ -8,242 +8,184 @@
 
 # Bayit (בית) · the app that runs your apps
 
-**One app that runs apps: salary and shift tracking, plus apps you build on the phone itself in React, Python, Lua and even Swift. It needs no server and no internet; a store of apps is there for whoever turns it on.**
-
-<sub>iOS and Android, built with React Native + Expo. The app's name on the phone is בית in Hebrew and Bayit in English.</sub>
-
-<br>
+**Bayit is an open source app for iPhone and Android that other apps live in. You build them on the phone itself, load them from a computer, or get them from someone else, and each one opens full screen with its own icon, data and permissions.**
 
 <img src="https://img.shields.io/badge/Expo%20SDK-58-2b3137?style=for-the-badge" alt="Expo SDK 58"> <img src="https://img.shields.io/badge/iOS%20%7C%20Android-2b3137?style=for-the-badge" alt="iOS | Android"> <img src="https://img.shields.io/badge/Open%20Source-2b3137?style=for-the-badge" alt="Open Source">
 
-<br><br>
+<br>
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/bayit-home.png" alt="The home screen" width="230"><br><sub><b>Home screen</b></sub></td>
-    <td align="center"><img src="docs/screenshots/react-apps.gif" alt="An app built inside Bayit" width="230"><br><sub><b>Your own app</b></sub></td>
-    <td align="center"><img src="docs/screenshots/tour.gif" alt="The salary app" width="230"><br><sub><b>The salary app</b></sub></td>
+    <td align="center"><img src="docs/screenshots/bayit-home.png" alt="Bayit's home screen with a tile for each app" width="230"><br><sub><b>Your apps in one place</b></sub></td>
+    <td align="center"><img src="docs/screenshots/code-editor.png" alt="The code editor with three open files" width="230"><br><sub><b>A real code editor</b></sub></td>
+    <td align="center"><img src="docs/screenshots/store.png" alt="The store of apps" width="230"><br><sub><b>A store to share them</b></sub></td>
   </tr>
 </table>
 
 </div>
 
----
+- **Write apps in React, Python, Lua, Ruby or plain HTML**, with packages from npm and PyPI.
+- **Nothing to build or sign.** An app runs the moment you save it, and it can use the phone: camera, location, notifications, widgets, Siri, even iOS and Android classes by name.
+- **It works offline**, with no account, and your data stays on the phone. An app gets the internet only after you allow it.
+- **It comes with one app inside**: [salary and shift tracking](#the-salary-app), with net pay by Israeli law.
+
+<sub>The name on the phone is בית in Hebrew and Bayit in English. The screens are in Hebrew, and switch to English in Bayit's settings. The pictures are drawn with made-up data.</sub>
 
 ## Contents
 
-- [Home screen](#home-screen)
-- [Apps in Bayit: build an app inside the app](#apps-in-bayit-build-an-app-inside-the-app)
+- [What's new in 2.1.0](#whats-new-in-210)
+- [Get it](#get-it)
+- [The home screen](#the-home-screen)
+- [Build an app](#build-an-app)
+- [Share an app](#share-an-app)
 - [The store of apps](#the-store-of-apps)
 - [Change Bayit from inside Bayit](#change-bayit-from-inside-bayit)
+- [iPhone apps from .ipa files](#iphone-apps-from-ipa-files)
 - [The salary app](#the-salary-app)
-- [Install and run](#install-and-run)
-- [Build](#build)
-- [Tech](#tech)
-- [Project structure](#project-structure)
+- [For developers](#for-developers)
 
-<sub>The app's screens are in Hebrew by default and switch to English in Settings. Screenshots use sample data.</sub>
+More pages: [the guide to building apps](docs/apps.md), [an app's icon on the phone's home screen](docs/home-screen-icon.md), and [every change so far](CHANGELOG.md).
 
-## Home screen
+## What's new in 2.1.0
 
-<div align="center">
-<img src="docs/screenshots/bayit-home.png" alt="Bayit's home screen: salary, apps built in Bayit, and My apps" width="270">
-</div>
+| | |
+|---|---|
+| **[Whole projects](#load-a-project-from-a-computer)** | Load a .zip of an Expo, React Native or Python project, and it opens as one app. |
+| **[More languages](#languages)** | Whole apps in Python, Lua, Ruby or HTML. |
+| **[Packages](#packages)** | Python packages from PyPI, a better npm, and more than 60 phone packages with nothing to install. |
+| **[Swift without a build](#packages)** | On iPhone, packages and projects run their own Swift and Objective-C. |
+| **[One QR code for a whole app](#share-an-app)** | Any app, straight from phone to phone, with no internet. |
+| **[A store of apps](#the-store-of-apps)** | Upload, find, read the code and add. Off until you turn it on. |
+| **[A new code editor](#the-code-editor)** | Tabs, search in every file, jump to where a name is made, and mistakes marked before you run. |
+| **[Bayit's own code is open](#change-bayit-from-inside-bayit)** | Change it, share it or update it from inside the app. |
 
-Bayit opens on a screen where every app is a tile: **Salary** first, then the apps you built or loaded, and last **My apps** to create and edit them.
+## Get it
 
-- Tap a tile to open the app. Closing it brings you back home.
-- Long-press a tile to add the app to the phone's home screen, or to make Bayit open straight into that app (a small bolt marks it).
-- The first time you open an app, Bayit offers once to add it to the phone's home screen. Its icon there opens the app directly, without Bayit's home screen first.
-- The gear on the home screen opens Bayit's own settings.
-- Everything stays on the phone and works offline. Only an app you allowed can use the internet, and the store of apps, if you turn it on.
+Download the newest version from [Releases](https://github.com/rdiol12/bayit/releases).
 
-## Apps in Bayit: build an app inside the app
+- **Android**: open `Bayit.apk` on the phone.
+- **iPhone** (iOS 16.4 or newer): `Bayit.ipa` isn't signed, so install it with a sideloading tool such as AltStore, SideStore or Sideloadly. [Which one also gives you the widgets](#installing-the-widget-with-sideloading).
 
-<div align="center">
-<img src="docs/screenshots/mini-apps.gif" alt="Building an app: design, a code module with syntax checking, saving and a home screen icon" width="320">
-</div>
+Install a new version over the old one. Deleting Bayit deletes your apps and their data.
 
-From the home screen, **My apps** builds a whole app inside Bayit, with its own screens, data, code and design. It gets a tile on Bayit's home screen, and you can also give it its own icon on the phone's home screen that opens straight into it. Everything works offline, and an app you allow can use the internet.
+## The home screen
+
+Every app is a tile: **Pay** (the salary app) first, then your own apps, the store if you turned it on, and **My apps**, where you make and change them.
+
+- **Hold a tile** to put the app on the phone's home screen with [its own icon](docs/home-screen-icon.md), to add its widget, or to make Bayit open straight into it.
+- **Inside an app**, the button at the top right goes home. Hold it to see the apps that are open.
+- **Apps stay open** just as you left them: up to four of your own, and the salary app.
+- **The gear** opens Bayit's settings: colors, language, what opens first, the store and Bayit's own code.
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/mini-apps-list.png" alt="The list of apps" width="200"><br><b>My apps</b><br><sub>A new app, or load files from the phone</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/mini-apps-design.png" alt="Design" width="200"><br><b>Design and behavior</b><br><sub>Colors, font, text size, corners, title and tab bar</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/mini-apps-code.png" alt="A code module with a syntax error" width="200"><br><b>Code modules</b><br><sub>Syntax is checked as you type, with the line number</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/mini-apps-icon.png" alt="Choosing an icon" width="200"><br><b>Home screen icon</b><br><sub>Emoji and color, the original icon or a photo</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/mini-apps-home.png" alt="The icon on the home screen" width="200"><br><b>On the home screen</b><br><sub>Illustration: a separate icon for each app</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/mini-apps-open.png" alt="The app open" width="200"><br><b>Opens straight in</b><br><sub>With its own screens, tabs and colors</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/open-apps.png" alt="Open apps as cards" width="230"><br><sub><b>Open apps</b>: tap a card to go back to it, swipe it up to close</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/app-permissions.png" alt="An app's permissions, each with a switch" width="230"><br><sub><b>Permissions</b>: off until you allow them, for each app by itself</sub></td>
   </tr>
 </table>
 
-### What you can build
+## Build an app
 
-- **Screens**: every block of the screen editor (cards, charts, rules, scripts), plus an image block and a free HTML/CSS block.
-- **Code in several languages**: JavaScript, TypeScript, Python, Lua, Ruby and React (JSX/TSX), in a closed sandbox with no network. All but Ruby ship inside the app; Ruby is downloaded once. [A whole app can be in any of them](#whole-apps-in-other-languages), or be a web page. Modules load with `api.require("name")`, and in Python with `import name`.
-- **Syntax checking**: every module is checked as you type and before saving. An error shows the line and the module's name.
-- **Phone features**: haptics, notifications, sharing, printing to PDF, saving a file, picking a photo, and data saved per app (`api.store`).
-- **Design**: light or dark mode, main color, background, cards, text, 8 fonts, text size and corners.
-- **Files**: each app is also saved as a folder `miniapps/<id>/` with `app.json` and code files (`.js` `.ts` `.py` `.lua`). Copy files there from the Files app, or load them with "Load files", and the app picks each one up. You can also share a whole app as a file.
-- **One QR code**: "Share as a QR code", at the bottom of the app's page, shows one code for the whole app: every screen, all of its code and the npm packages it has installed. On the other phone, My apps → "Scan a QR code" adds the app by itself, with no file to save. A small app is inside the code. A bigger one goes straight from phone to phone, encrypted with a key that is only in the code, while the code is on screen: over the same Wi-Fi, over one phone's hotspot, or between two iPhones with Wi-Fi on even without a network. No server and no internet. What the app saved, its sign-ins and its permissions are never sent. If a network doesn't let the phones see each other, the same screen can show the app as several codes, one after another.
-- **Updates**: "Update the app from a file", at the top of the app's page, installs a new version over the app: a shared app file, or a .zip with a whole app or only the code files that changed. It says what will change and asks first. The app keeps its name, picture, permissions, saved data and sign-ins.
+Open **My apps** and pick a way to start:
 
-### React apps
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/my-apps.png" alt="My apps: new app, examples, load files, scan a QR code" width="230"><br><sub><b>My apps</b>: start from nothing, an example, a file or a QR code</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/app-page.png" alt="An app's page: name, icon, colors and design" width="230"><br><sub><b>An app's page</b>: name, icon, screens, design, permissions and packages</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/code-files.png" alt="The files of an app in the code editor" width="230"><br><sub><b>Its files</b>: every app is a small project</sub></td>
+  </tr>
+</table>
 
-<div align="center">
-<img src="docs/screenshots/react-apps.gif" alt="Loading a React app from a zip file, using it and editing the code with syntax checking" width="320">
-</div>
+- **Without code**: put screens together from blocks (cards, charts, lists, buttons, pictures), with simple rules and formulas.
+- **With code**: React, or [another language](#languages).
+- **From an example**: 25 ready apps to open, use and take apart. Their code is in [`docs/examples`](docs/examples).
+- **From files**: an app someone shared, code files, or [a whole project](#load-a-project-from-a-computer).
 
-Write a whole app in React (JSX or TSX) with React Native components (`View`, `Text`, `Image`, `ScrollView`, `TextInput`, `Switch`, `Pressable`, `Button` and more) and every React hook. The code runs in the closed sandbox, and Bayit draws what it returns with the phone's real components.
+A React app is written as usual, and Bayit draws it with the phone's real components:
 
 ```jsx
 import { useState } from "react";
 import { View, Text, Pressable } from "react-native";
-import { useData, useStore, api, Stack, useNav, Icon, LineChart } from "salaryapp";
-import Stat from "./Stat"; // another file in the same app
+import { useStore, api } from "salaryapp"; // Bayit's own module
 
 export default function App() {
-  const data = useData();                       // net, hours, shifts, goal, live
-  const [tips, setTips] = useStore("tips", []); // saved on the phone and in backups
-  ...
+  const [cups, setCups] = useStore("cups", 0); // saved on the phone
+  const more = () => { setCups(cups + 1); api.haptic(); };
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+      <Text style={{ fontSize: 60 }}>{cups}</Text>
+      <Pressable onPress={more}><Text>One more cup</Text></Pressable>
+    </View>
+  );
 }
 ```
 
-<table>
-  <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/react-apps-zip.png" alt="Loading from a zip file" width="200"><br><b>From a .zip</b><br><sub>App.jsx and the files beside it, or "Open with Bayit" from any app</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/react-apps-open.png" alt="A React app open" width="200"><br><b>Real components</b><br><sub>Full screen, without Bayit's own parts</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/react-apps-code.png" alt="A syntax error in React code" width="200"><br><b>Edit on the phone</b><br><sub>Syntax is checked as you type, with the line</sub></td>
-  </tr>
-</table>
-
-### Loading a whole project
-
-Load a .zip of a project from a computer (Expo, React Native, or Python) and it opens as one app, as it is: folders and `@/` paths, screens by files (`expo-router`, with stacks and tabs), pictures, `.svg` and fonts, JSON data, Tailwind classes (NativeWind and the like), `EXPO_PUBLIC_` settings from `.env`, and `package.json` or `requirements.txt`. When it opens for the first time, one button installs every package its screens use, in the versions the project asks for. A package with Swift or Kotlin that Bayit doesn't have leaves an empty box in its place, and the rest works.
-
-What stays behind: tests, build settings, the `ios` and `android` folders, a server's code (it is kept but not run), secrets in `.env`, and files over 400 KB. A project that needs its server or its keys needs them here too.
-
-### Whole apps in other languages
-
-My apps → "New app in another language", or a .zip with `main.py`, `main.lua`, `main.rb` or `index.html`.
-
-```python
-from ui import *
-
-count = store.get("count", 0)          # saved on the phone
-place = ""
-
-def add():
-    global count
-    count += 1
-    store.set("count", count)
-    app.haptic()
-
-async def where():
-    global place
-    here = await app.device.location()  # asks the user first
-    place = f"{here['lat']:.3f}, {here['lng']:.3f}"
-
-def view():
-    return Screen(
-        Text(f"Count: {count}", size=40, bold=True),
-        Button("Add", on_press=add),
-        Button("Where am I?", on_press=where),
-        Text(place),
-        title="Counter",
-    )
-```
-
-- **The same parts in every language**: `Screen`, `Column`, `Row`, `Card`, `Text`, `Button`, `Input`, `Switch`, `Icon`, `Image`, charts, a `Canvas` to draw on and more, `store` for saved data, `app` for [what React apps get from `api`](#more-for-react-apps), timers (`app.every`, `app.after`) and `use("package")` for any npm package. In Lua: `ui.Button{ "Add", on_press = add }`. In Ruby: `Button("Add") { add }`. An error shows the file and the line.
-- **Python** starts at once with a small Python inside Bayit. An app that installs a package gets the full Python 3.14 (downloaded once, about 7 MB), with packages from PyPI: pure Python ones, and compiled ones made for the web (`numpy`). Packages that need C code nobody published that way (`torch`, `psutil`) say so.
-- **Ruby** is downloaded once, about 1 MB.
-- **A web page** (`index.html` with its `.css`, `.js` and pictures) fills the screen. `localStorage` is saved with the app. It has no internet of its own.
-
-### Ready-made examples
+**[The guide to building apps](docs/apps.md)** has everything an app can do: saved data and a database, screens, charts, maps, video, notifications, widgets, Live Activities, Siri, games on two phones, and the phone's own classes.
 
 <img src="docs/screenshots/react-examples.png" alt="Example apps: a game, shift planner, receipts, night shift, my money, my payslip" width="100%">
 
-My apps → Examples has apps in React, one each in Python, Lua, Ruby and as a web page, and one whole Expo project. Among them: **Catch the paycheck** (a game: drag a wallet to catch coins), **Shift planner** (a monthly board that adds shifts to the salary app and to the phone's calendar), **Receipts** (photograph receipts and send a file for a refund), **Night shift** (a 24-hour clock with overtime), **My money** and **My payslip** (gross to net). Their code is in [`docs/examples`](docs/examples), and each one is also a .zip you can open on the phone with "Open with Bayit".
+<img src="docs/screenshots/everyday-apps.png" alt="Everyday examples: notes, drawing, weather, habits, focus" width="100%">
 
-<img src="docs/screenshots/everyday-apps.png" alt="Everyday apps: notes, drawing, weather, habits, focus" width="100%">
+### The code editor
 
-Not everything has to be about pay. There are everyday apps too: **Notes** (search, colors, pinning, saved in a database), **Drawing** (draw with your finger, the drawing is saved), **Weather** (a weekly forecast, needs internet permission), **Habits** (streaks and a 12-week map) and **Focus** (a Pomodoro timer with a notification at the end).
+- **Files**: open files are tabs, each with its own undo. Find a file by a few letters, or search and replace in all of them.
+- **Finding your way**: a list of a file's parts, and "Definition" jumps to where a name is made and back.
+- **Mistakes** are marked at their line before the code runs: syntax, imports that lead nowhere, names nobody made.
+- **Made for a phone**: names offered as you type, and a row above the keyboard with undo, arrows, selecting and the signs code needs.
+- **A terminal** with Unix commands (`ls`, `grep`, `sed`, `tar`…), `npm`, `pip`, and `run` for your code.
+- **AI help**, if you want it: with your own Claude or OpenAI key, or by copying the question to any AI app. It is off until you turn it on, and it shows each change before making it.
 
-### More for React apps
+### Languages
 
-| | How |
+| Language | |
 |---|---|
-| Internet | `fetch()` or `api.fetch()`, and images over https. Only for an app you allowed: it asks once, and you can turn it off in "Permissions". Bayit itself stays offline. |
-| Phone features | `api.device.location()`, `takePhoto()`, `pickContact()`, `addToCalendar({...})`, `motion()`, `clipboard.get/set`. Each asks for permission the first time. |
-| Screens | `<Stack screens={{ home: Home, item: Item }} />` and `useNav()`: `nav.push("item", { id })` opens a screen with a back button, `nav.back()` goes back. |
-| Design | Icons (`Icon` or `Ionicons` from `@expo/vector-icons`), gradients (`LinearGradient` from `expo-linear-gradient`), SVG drawing (`react-native-svg`), popups (`Modal`), lists (`FlatList`) and animations (`<AnimatedView entering="up" layout>`). In Hebrew the screen is laid out right to left. |
-| Touch | `onTouchStart`/`onTouchMove`/`onPress` get the finger's position (`e.nativeEvent.pageX`), so you can drag, draw and play. |
-| Charts | `BarChart`, `LineChart` and `ProgressRing` from `salaryapp`, drawn as real SVG. |
-| Database | Real SQLite for each app: `db.run("INSERT ...", [values])`, `db.all("SELECT ...")`, `db.transaction(...)`, and `useQuery("SELECT ...")`, which redraws when the data changes. Saved as the app's `data.sqlite` and included in backups. Runs inside the app, offline. |
-| Web pages | `import { WebView } from "react-native-webview"`: `<WebView source={{ uri }} />` or `source={{ html }}`, with `injectedJavaScript`, `onMessage`, `onLoad`, `onError` and a ref (`injectJavaScript`, `postMessage`, `reload`, `goBack`). Only https, and only with the app's internet permission, also for the app's own html (a page can reach the internet). Each web view starts empty: cookies and sign-ins of a page are not kept after it closes and are not shared between apps, and `localStorage` may be missing. No camera, microphone or files. `onShouldStartLoadWithRequest` is not supported. |
-| Video | `import { useVideoPlayer, VideoView } from "expo-video"`, as in Expo's docs: `const player = useVideoPlayer("https://…", (p) => p.play())` and `<VideoView player={player} style={{ aspectRatio: 16 / 9 }} />`. The phone's own player and controls, full screen included, with `play`, `pause`, `seekBy`, `replace`, `currentTime`, `playbackRate`, `volume`, `muted`, `loop`, and events through `useEvent` / `useEventListener` from `expo`. The source can carry `headers`. Only https, and only with the app's internet permission. It pauses when another app comes to the screen. Floating window: `allowsPictureInPicture` and `startsPictureInPictureAutomatically` keep it playing over the other apps when the user leaves (on iPhone also when they go to another app inside Bayit), with `onPictureInPictureStart` / `Stop` and `ref.startPictureInPicture()`. Full screen by turning the phone: `fullscreenOptions={{ enable: true, autoEnterOnRotate: true }}` fills the screen when the phone is turned sideways while the video plays, and returns when it is turned back. `onSwipeDown` hears a swipe down on the video, for example to make it small. |
-| Playing from two phones | `const room = await api.rooms.create({ game: "tictactoe", players: 2 })`, and on the other phone `await api.rooms.join(code, { game: "tictactoe" })`. `room.code` is what the other player types (`room.link` for an app from the store), `room.send(data)` passes any JSON up to 4 KB, and `room.on((e) => …)` hears `message` (`from`, `data`, in the same order for everyone, yours too), `players`, `offline`, `online` and `closed`. `room.me` is your seat and `room.players` is `[{ seat, name, here }]`. After a dropped connection it goes on by itself; joining again with the same code gives the same seat and all the messages from the first. It goes over [the store of apps](#the-store-of-apps), so the store must be on and the player signed in. The app gets no sign-in and no address, and names only of players who agreed. At most 20 messages in 2 seconds; a room ends after 10 minutes with nobody in it. |
-| Encrypted storage | For what doesn't belong in the store, like a sign-in from a server: `import * as SecureStore from "expo-secure-store"` with `getItemAsync`, `setItemAsync` and `deleteItemAsync`, or `api.secrets.get/set/remove` in any app. Kept in the phone's Keychain / Keystore, up to 2048 bytes each and 50 per app. An app reads only its own, they are not in backups or in an app you share, and deleting the app deletes them. An app you allowed "direct phone access" calls the phone itself, so this separation can't hold it back: allow that only to apps you trust. |
-| npm packages | On the app's page → "Packages": search npm by words or type a name (`date-fns`, `zod@3`, `firebase`) and tap to install; tap a package again to choose another version, and "Check for updates" says what is newer. Bayit downloads only then, checks every file's signature, keeps only the files in use, compiles them itself (import/export, JSX, TypeScript), and after that `import` works offline. An app that lacks a package offers to install it where the error shows. A `package.json` in a .zip says what to install, and `.patch` files (like patch-package) fix packages before use. A shared app carries the exact versions and signatures, so the other phone gets the same files. Up to 10 MB of packages per app. |
-| Popular packages with Swift/Kotlin | Bayit has its own version of more than 60, under their usual names and with nothing to install: `expo-camera`, `expo-location`, `expo-sensors`, `expo-audio`, `expo-file-system`, `expo-notifications`, `expo-contacts`, `expo-calendar`, `expo-image-picker`, `expo-sqlite`, `expo-symbols`, `react-native-mmkv`, `react-native-gesture-handler`, `react-native-reanimated`, `react-native-safe-area-context`, AsyncStorage and more ([the list](src/bayit/engine/phoneKitNames.js)). What is private (location, camera, microphone, contacts, calendar, reminders, steps) the user allows for each app by itself, and can take back on the app's page. |
-| Packages with their own Objective-C or Swift (iPhone) | Many packages are Objective-C or Swift with no other library behind them (`react-native-fs`, `react-native-sound`, `react-native-biometrics`, `react-native-geolocation-service`, `expo-apple-authentication`, `expo-tracking-transparency`, `expo-media-library`...). Bayit installs them like any npm package and runs their own code with no build: it reads the source in the package, runs it in the app's sandbox, and passes its calls to Apple's classes over the same bridge as `objc`. A project loaded from a computer keeps its own modules too: Expo's in `modules/<name>/ios` and React Native's in `ios/`. So it needs direct phone access, which stays off until you allow it for that app, and a build with that bridge (version 6). What doesn't run: C++, packages that lean on somebody else's library, SwiftUI and views a package draws itself, parts of iOS that exist only in Swift, raw memory and most C functions, and the Keychain. Such a method says so when it's called, and the rest of the package works. A method that must answer at once gives the answer it had when the app opened. Kotlin is a package's Android side, so on an iPhone its Swift or Objective-C runs instead. |
-| Other packages with Swift/Kotlin | Without them an app still opens: such a part is an empty box with the package's name. To have one, add it at build time: the app puts them on a list ("Copy the list for the build"), you paste it into the `native_packages` box when you start a build (or add them to `native-packages.json`), and the build installs and compiles them (`scripts/native-packages.js`). After that `import MapView from "react-native-maps"` works: Bayit draws the components, and functions are called through it and return plain values. |
-| Compiled plugins (experimental) | Swift/Kotlin code that loads **without** a new build, like LiveContainer: a folder in [`native-plugins`](native-plugins) is built by the "Build native plugin" workflow into a `.salaryplugin` file. Open it in My apps → Plugins, and apps call it with `api.plugin("device-info", { method: "battery" })`. On iPhone the file must be signed with the same certificate as Bayit (secrets `IOS_CERT_P12_BASE64` and `IOS_CERT_PASSWORD`). The plugin loader itself ships in one build. |
-| Straight to the phone, nothing compiled | `objc` (iPhone) and `java` (Android) from `"salaryapp"` call any class and method of the phone by name, through the Objective-C runtime and Java reflection, with nothing to build: `const dev = await objc.UIDevice.currentDevice(); await dev.batteryLevel()`. In Objective-C an underscore is a colon (`setTorchModeOnWithLevel_error_(0.5, null)`), `Cls.new("initWithStyle", 2)` creates an object, and `x.ui.method()` runs on the UI thread on Android. The app asks once for "direct phone access". The "Straight to the phone" example shows live data, the flashlight, brightness, haptics and a class explorer. SwiftUI and CryptoKit are separate, in the next row. The bridge ships in one build. |
-| Straight to the phone: callbacks and views | The phone calls the app back: `objc.block("@@", (data, err) => …)` for completion handlers, `objc.delegate(["MKMapViewDelegate"], { mapView_regionDidChangeAnimated_(m) {…} })` for delegates, and `java.proxy("android.hardware.SensorEventListener", { onSensorChanged(e) {…} })` for Android listeners. `<NativeView object={map} />` shows a phone view (a MapKit map, CalendarView, a camera preview) inside the app's screen. `objc.loadFramework("MapKit")` loads an Apple framework. `objc.c("AudioServicesPlaySystemSound", "v", ["I", 1104])` calls a plain C function (the ones listed in `SARuntime.m`), and `objc.url("https://…")` passes an address to a method that wants an `NSURL`. Any struct works (numbers in `values`), and an `NSError **` that comes back filled becomes an error with its message. If Bayit closes in the middle of a direct call, the next launch turns off direct access for the app that caused it and shows a message. |
-| SwiftUI and Swift-only parts | Parts of iOS that exist only in Swift are open to apps. Real SwiftUI (and Swift Charts) through Expo UI, exactly as in Expo's docs: `import { Host, Form, Toggle, Chart } from "@expo/ui/swift-ui"` with modifiers like `padding()` and `onTapGesture()`. Android has Jetpack Compose (`@expo/ui/jetpack-compose`), and `@expo/ui` works on both. `swift.crypto.*` gives CryptoKit: hashing, HMAC, encryption (AES-GCM, ChaChaPoly), Ed25519 signatures and X25519 key agreement. Android has the same calls in the same formats. `swift.ai.respond("...")` asks Apple Intelligence, which runs on the phone (iOS 26) with no internet. No permission needed, since nothing leaves the phone. |
-| Any Swift or Kotlin function, by name | An app finds a function and calls it, with no compiling and no new build per function. **On iPhone:** `swift.find("SHA256", { framework: "CryptoKit" })` returns the functions and each one's symbol. `swift.auto(symbol, { args, self })` calls with plain values, because the function's name says what each value is: `swift.auto("$sSS10uppercasedSSyF", { self: "shalom" })`. That works for simple signatures (numbers, text, arrays, classes). For everything else there's `swift.fn(symbol, { args, self, returns })`, where the app describes the call: values of any type (`swift.value`), generic functions (`swift.meta`, `swift.witness`) and errors Swift throws. `async` functions work too, and the answer comes back when they finish. With no library name, the search is in Bayit's own code. **On Android:** `kotlin.find("repeat", { package: "kotlin.text" })`, `kotlin.fn("kotlin.text.StringsKt", "repeat", "ab", 3)` and `kotlin.suspend(...)` for suspend functions. All with the direct phone access permission. Limits: up to 16 integer and 8 floating-point values per call (8 integers for async). A wrong description in `swift.fn` can crash Bayit, and then the crash guard turns off that app's access. |
-| More tools for every app | Components that the main app draws, so dragging stays smooth: `<BottomSheet>` (a bottom sheet you swipe to close), `<DatePicker>` (the phone's date and time picker) and `<SwipeRow>` (a swipe that reveals buttons). `<DrawPad>` draws the line under the finger at once, and `<TouchArea>` with `<Follow>` keeps a part stuck to the finger (games, sliders). Screens of a `<Stack>` slide back with the finger and keep their state. `api.reminders` for reminders at a date, after a while, or every day / week, with cancel and list. `api.notifications.send({ title, body })` shows a notification with the app's own name and picture, once the user allows notifications for that app (`.schedule()` for later or on repeat; a tap opens the app). `api.sound.tone()` and `api.sound.play()` for sounds. `api.scanCode()` opens the phone's code scanner. `api.files` saves files in the app's folder and picks a file from the phone. `api.apps` lists the other apps, opens one with values and sends it messages. `api.salary.month(2026, 12)` gives the salary numbers of any month. Each saved app has its own WebView, a separate process: an app that crashes or hangs doesn't affect the others. Example: "Toolbox". |
-| Home screen widget | Every app can have its own widget, described as data: what a small, medium and large widget and the lock screen show (`title`, `value`, `text`, `stats`, `list`, `progress`, `button`, `spacer`). Text can hold `{{name}}` slots that Bayit fills from the app's store (`useStore`), so the widget updates by itself whenever the data changes, even with the app closed. Set it with `api.widget.set({ items: [...] })` or a `widget` field in app.json; `api.widget.action()` tells which widget button opened the app. Add the phone's **"אפליקציות בית"** widget and pick the app in its settings: every app with a widget, salary included, is listed there by itself, with no new build per app (iPhone: iOS 17+). Example: "Water". |
-| Bundled packages | `lodash`, `dayjs` and `zustand` ship with the app. Your own bundled code (a .js file) loads as a module. |
-| HTML tags | `div`, `span`, `p`, `h1`–`h6`, `img`, `button`, `input` (including checkbox) and `textarea` become phone components, and `"12px"` becomes 12. |
-| Heavy work | `await api.longTask(fn, args, seconds)` runs `fn` separately (up to a minute) without freezing the screen. |
-| Background | A script in "background" mode runs now and then while the app is in the background. The phone decides when (at least 15 minutes apart). |
+| React, JavaScript, TypeScript | Inside Bayit |
+| Python | A small Python is inside Bayit. An app that installs a package gets the full Python 3.14, downloaded once (about 7 MB) |
+| Lua | Inside Bayit |
+| Ruby | Downloaded once (about 1 MB) |
+| A web page | `index.html` with its `.css`, `.js` and pictures |
 
-### Phone home screen icon
+Python, Lua and Ruby apps have the same parts, saved data and phone features as React ones. [How each one looks](docs/apps.md#apps-in-other-languages).
 
-Every app in Bayit, salary included, can have its own icon on the phone's home screen. Tapping it opens Bayit straight into that app, on the app's own splash.
+### Load a project from a computer
 
-**Android:** tap **"הוספה למסך הבית"** and the phone asks once to place the icon.
+**My apps → Load files** takes a .zip of a whole Expo, React Native or Python project and opens it as one app, as it is: folders, screens by files (`expo-router`), pictures, fonts, Tailwind classes and its package list. The first time it opens, one button installs the packages it uses, in the versions it asks for.
 
-**iPhone:** apps can't add icons themselves, so the icon is a Shortcuts shortcut. It takes about a minute:
+Files over 400 KB, tests, build settings and the secrets in `.env` stay out. A project that talks to its own server still needs that server. [More on projects](docs/apps.md#a-whole-project).
 
-<p align="center">
-<img src="docs/screenshots/home-icon/guide.gif" alt="Walkthrough: from holding the app's tile in Bayit to the new icon opening the app" width="300">
-</p>
+### Packages
 
-<table>
-  <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/01-long-press.png" alt="1. Hold the tile" width="180"><br><b>1. Hold the tile</b><br><sub>Long-press the app in Bayit, then "הוספה למסך הבית"</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/02-sheet.png" alt="2. Choose the picture" width="180"><br><b>2. Choose the picture</b><br><sub>Emoji and color, Bayit's icon or a photo, then "הוספה דרך קיצורים"</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/03-save-image.png" alt="3. Save the picture" width="180"><br><b>3. Save the picture</b><br><sub>"שמירת תמונה" puts it in Photos. Shortcuts opens next</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/04-add-action.png" alt="4. Add the action" width="180"><br><b>4. Add the action</b><br><sub>"הוספת פעולה", search "בית", pick "פתיחת אפליקציה בבית"</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/05-pick-app.png" alt="5. Pick the app" width="180"><br><b>5. Pick the app</b><br><sub>It stays picked in the shortcut</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/06-add-to-home.png" alt="6. To the home screen" width="180"><br><b>6. To the home screen</b><br><sub>Tap the name at the top, then "הוספה למסך הבית"</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/07-choose-photo.png" alt="7. Name and picture" width="180"><br><b>7. Name and picture</b><br><sub>Tap the icon, "בחירת תמונה", pick the saved picture</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/home-icon/08-home-screen.png" alt="8. Done" width="180"><br><b>8. Done</b><br><sub>The icon opens the app inside Bayit</sub></td>
-  </tr>
-</table>
+- **npm and PyPI**: search, install with a tap, choose a version, check for updates. Bayit checks each file's signature, and after that the package works offline.
+- **Popular phone packages**: Bayit has its own version of more than 60, such as `expo-camera`, `expo-location`, `expo-notifications` and `react-native-reanimated`. They need no install.
+- **Packages with their own Swift or Objective-C (iPhone)**: Bayit reads the package's source and runs it, with no new build. Many work, and not all. The app needs "Direct phone access", which is off until you allow it.
+- **What needs a build**: packages in C++, or that lean on another company's library (Stripe, Firebase's native one, Lottie). An app that has one still opens, with an empty box in that place.
 
-#### What the Dynamic Island shows
+[What runs and what doesn't](docs/apps.md#packages).
 
-<table>
-  <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/home-icon/09-island-bayit.png" alt="When you tap the icon" width="180"><br><b>When you tap the icon</b><br><sub>For a moment it shows Bayit's icon: iOS always shows the app that runs the shortcut, and no app can change that</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/home-icon/10-island-live-compact.png" alt="Live Activity" width="180"><br><b>Live Activity</b><br><sub>An app that starts one (<code>api.liveActivity</code>) shows its own emoji and a timer or value</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/home-icon/11-island-live-expanded.png" alt="Expanded" width="180"><br><b>Expanded</b><br><sub>Long-press it: name, title, timer, progress and a button</sub></td>
-  </tr>
-</table>
+## Share an app
 
-<sub>Pictures are mockups with a sample app ("פתקים") and sample text.</sub>
+<img align="right" src="docs/screenshots/one-qr.png" alt="A whole app in one QR code" width="230">
 
-Each icon opens `salarypro://app?id=<id>`, which tells Bayit which app to open.
+- **One QR code.** On the app's page, **Share as a QR code** shows one code for the whole app, with its code and packages. On the other phone, **My apps → Scan a QR code** adds it.
+  - A small app is inside the code itself.
+  - A bigger one goes straight from phone to phone, encrypted, while the code is on the screen: over the same Wi-Fi, a hotspot, or between two iPhones with no network at all. Both phones need 2.1.0 or newer.
+- **A file**, sent any way you like. The other person opens it with Bayit.
+- **The store**, for everyone.
+
+What an app saved, its sign-ins and its permissions are never sent.
+
+**Updating an app** from a newer file keeps its data, permissions and sign-ins: **Update the app from a file**, on its page.
+
+<br clear="both">
 
 ## The store of apps
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/store.png" alt="The store: apps with their makers, downloads and likes" width="230"><br><sub>Search by name, newest or best loved first</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/store-app.png" alt="An app's page in the store" width="230"><br><sub>What an app is, what its code reaches for, and the code</sub></td>
+  </tr>
+</table>
 
 People upload apps they built in Bayit, and others find them, read their code and add them. It is **off until you turn it on** in Bayit's settings (**Show the store**), and while it is off Bayit never contacts it.
 
@@ -254,34 +196,57 @@ People upload apps they built in Bayit, and others find them, read their code an
 - **Uploading** sends the code and the design, never what the app saved, its permissions or its sign-ins. Bayit stops if it finds something that looks like a key or a password in the code.
 - Likes and adds are shown as totals. Nobody can see who.
 - Favorites stay on the phone.
-- **Games on two phones:** an app can open a room for 2 to 8 players, who join with a six-letter code. See `api.rooms` under [More for React apps](#more-for-react-apps).
+- **Games on two phones:** an app can open a room for 2 to 8 players, who join with a six-letter code. How an app does it: [Playing from two phones](docs/apps.md#playing-from-two-phones).
 
 Bayit connects to one store only, and its address can't be changed in the app. The store's server is not part of this project.
 
 ## Change Bayit from inside Bayit
 
-Bayit's own code is open too. **הגדרות בית ← הקוד של בית** (Bayit settings, "Bayit's code"):
+<img align="right" src="docs/screenshots/own-code.png" alt="Bayit's code: share, update from a file or from GitHub, edit" width="230">
 
-- **Share Bayit**: one `.zip` with all of its JavaScript, your changes included. It holds code only: your data, sign-ins and apps are never read for it.
-- **Update from a file**: a `.zip` that someone shared, a zip of this project, or only the `.js` files that changed, in their folders (`src/...`).
-- **Update from GitHub**: the newest code on this project's `main`. A copy of the project puts its own address in `src/bayit/own/files.js`.
-- **Edit the code**: any file under `src/`, in the code editor: tabs, search and replace in every file, jump to where a name is made, and mistakes marked at their line. What you type is kept by itself, and "Run" opens Bayit again with it.
+Bayit's own code is open too. In its settings, **Bayit's code**:
 
-A file someone gives you runs as Bayit itself, with access to everything in it, so load files from people you trust.
+- **Edit**: any file under `src/`, in the code editor. What you type is kept, and **Run** opens Bayit again with it.
+- **Share Bayit**: one .zip with all of its JavaScript and your changes. Your data, sign-ins and apps are never in it.
+- **Update from a file**: a .zip that someone shared, a .zip of this project, or only the `.js` files that changed.
+- **Update from GitHub**: the newest code on `main`, without installing again. A copy of the project puts its own address in `src/bayit/own/files.js`.
 
-**When a change breaks Bayit.** Code that doesn't reach the first screen is dropped at the next launch: Bayit goes back to the version before it, or to the code it was built with, and tells you the error. On iPhone you can also turn on **Settings → Bayit → Use the built-in code**. Your changes are kept, so you can fix them.
+A file someone gives you runs as Bayit itself, with access to everything in it. Load files only from people you trust.
 
-**What still needs a build**: Swift and Kotlin, permissions, npm packages that are not in the app yet, and Reanimated worklets (kept together in `src/shared/worklets.js`). Bayit says so instead of loading such code. After you install a new build, it offers to move your changes to it.
+**If a change breaks Bayit**, it goes back by itself. Code that doesn't reach the first screen is dropped at the next launch, and Bayit tells you the error. On iPhone there is also a switch for the built-in code in **Settings → Bayit**. Your changes are kept, so you can fix them.
 
-**How it works.** A build puts Bayit's sources in the app, with the number the bundler gave each file (`scripts/own-code.js`, called from `metro.config.js`). A changed file is compiled on the phone with the compiler the script sandbox already has. A small script that runs first (`src/bayit/own/loader.js`) defines it under the same number, and the bundler's runtime keeps the first definition. Everything you didn't change stays the fast, prebuilt code.
+**What still needs a build**: Swift and Kotlin, permissions, npm packages that aren't in Bayit yet, and Reanimated worklets (kept in `src/shared/worklets.js`). Bayit says so instead of loading such code.
+
+<br clear="both">
+
+<details>
+<summary>How it works</summary>
+
+<br>
+
+A build puts Bayit's sources in the app, with the number the bundler gave each file (`scripts/own-code.js`, called from `metro.config.js`). A changed file is compiled on the phone with the compiler the script sandbox already has. A small script that runs first (`src/bayit/own/loader.js`) defines it under the same number, and the bundler's runtime keeps the first definition. Everything you didn't change stays the fast, prebuilt code.
+
+</details>
+
+## iPhone apps from .ipa files
+
+On iPhone, Bayit also opens `.ipa` files: **settings → iPhone apps**, or "Open in Bayit" from Files.
+
+- **See and change** every file inside: texts, pictures, and plists as JSON.
+- **Web apps** (Cordova and the like) run right away.
+- **Native apps** need one more step. Bayit prepares a copy of itself with the app's code inside, and you install that copy with SwiftIPA, signed with your own certificate. After that a tap opens the app, and three fingers held for a second bring you back.
+
+Apps downloaded from the App Store are encrypted, so they don't run this way.
 
 ## The salary app
 
-Salary is the first app in Bayit: shift tracking, net pay by Israeli law and pay analysis. It opens from the "Salary" tile on the home screen (which also shows this month's net so far), and its header has a button back to Bayit. Long-press the tile to make Bayit open straight into salary.
+The first app in Bayit: shift tracking, net pay by Israeli law and pay analysis. It opens from the **Pay** tile, which also shows this month's net so far.
 
 ### Screenshots
 
-<sub>All screenshots and the numbers in them are sample data.</sub>
+<p align="center">
+<img src="docs/screenshots/tour.gif" alt="A tour of the salary app" width="230">
+</p>
 
 #### Shifts
 
@@ -401,120 +366,87 @@ The widget is a separate extension, and it gets its data from the app through an
 | Overtime 125% | Hours 8-10 |
 | Overtime 140% | Hour 10+ |
 
-## Install and run
+## For developers
 
-### Requirements
-- Node.js 22 or newer
-- npm
-- Expo CLI
+### Run it
 
-### Steps
+You need Node.js 22 or newer, and Android Studio or Xcode. Bayit has native parts of its own, so it runs as its own app and not in Expo Go.
 
 ```bash
-# Clone the project
-git clone https://github.com/rdiol12/SalaryApp.git
-cd SalaryApp
-
-# Install dependencies
+git clone https://github.com/rdiol12/bayit.git
+cd bayit
 npm install
 
-# Start the dev server
-npx expo start
+npm run android   # build and open on Android
+npm run ios       # build and open on iPhone (on a Mac)
+
+npm test          # the tests
 ```
 
-### Run on a device
+Once it is installed, `npx expo start` is enough for changes in JavaScript.
+
+### Build it
+
+**On GitHub**: Actions → **Build בית (Bayit)** → Run workflow, with a build number such as `2.1` or `305`. It builds `Bayit.ipa` and `Bayit.apk` and puts both on the [Releases](https://github.com/rdiol12/bayit/releases) page. Give each build a higher number than the last. The `native_packages` box takes npm packages with Swift or Kotlin to compile in, and `native-packages.json` holds the ones you always want.
+
+**With EAS**:
 
 ```bash
-# Android
-npm run android
-
-# iOS
-npm run ios
-```
-
-## Build
-
-### GitHub Actions
-
-The iOS and Android build runs in GitHub Actions only when started by hand (Actions → Build בית (Bayit) → Run workflow), with a build number you choose (for example 1.0):
-
-- **iOS**: built on macOS with xcodebuild into `Bayit.ipa`
-- **Android**: built on Ubuntu with Gradle into `Bayit.apk`
-
-The files are on the run's Artifacts and on the [Releases](https://github.com/rdiol12/SalaryApp/releases) page.
-
-### Local build with EAS
-
-```bash
-# Install the EAS CLI
 npm install -g eas-cli
 
-# Android APK (development)
-eas build --platform android --profile development
-
-# Android APK (release)
-eas build --platform android --profile production
-
-# iOS
+eas build --platform android --profile preview      # an APK to install
+eas build --platform android --profile production   # an app bundle for Google Play
 eas build --platform ios --profile production
 ```
 
-## Tech
+### What it is made of
 
 | Technology | Used for |
 |---|---|
-| React Native + Expo | The app framework |
-| react-reconciler + WebView | React apps running in a sandbox |
-| MicroPython (wasm), Pyodide, Fengari, Opal, TypeScript | Languages for apps |
-| expo-sqlite | A database for each app |
-| Objective-C runtime / Java reflection | Direct phone access |
-| React Native Reanimated | Animations |
-| AsyncStorage | Local storage |
-| React Native Calendars | Calendar view |
-| Chart Kit | Charts |
-| Expo Image Picker | Photos |
-| Expo Notifications | Local notifications (8 hours, daily goal, backup) |
-| SwiftUI / WidgetKit | The iPhone widget |
-| RemoteViews (Kotlin) | The Android widget |
-
-## Project structure
+| React Native + Expo | Bayit itself |
+| react-reconciler in a WebView | Running apps in a closed sandbox, drawn with the phone's own components |
+| MicroPython, Pyodide, Fengari, Opal, Sucrase | Python, Lua, Ruby and TypeScript for apps |
+| CodeMirror | The code editor |
+| SQLite | A database for each app |
+| Objective-C runtime, Java reflection | Direct phone access, and packages' own Swift and Objective-C |
+| Reanimated, Gesture Handler | Movement and touch |
+| SwiftUI + WidgetKit, RemoteViews | Widgets on iPhone and Android |
 
 <details>
-<summary>Show the folders</summary>
+<summary>The folders</summary>
 
 ```
-SalaryApp/
-├── App.js                      # Entry point: starts src/bayit/Bayit.js
-├── app.json                    # Expo config (name on the phone: בית / Bayit)
-├── locales/                    # The app's name in Hebrew and English
+bayit/
+├── App.js                  # Starts src/bayit/Bayit.js
+├── app.json                # Expo config
 ├── src/
-│   ├── bayit/                  # Bayit, the main app
-│   │   ├── Bayit.js            # Root: settings, theme and language, lock, opening apps
-│   │   ├── Launcher.js         # The home screen, a tile for each app
-│   │   ├── AuthScreen.js       # Face ID / passcode lock
-│   │   ├── hooks/              # Links and files opened from outside, permissions at launch
-│   │   ├── own/                # Changing Bayit's own code from inside it
-│   │   └── engine/             # The engine that runs apps: screens, blocks, scripts,
-│   │       ├── react/          #   React apps in a sandbox, drawn components,
-│   │       ├── scripts/        #   languages (JS, TS, Python, Lua, Ruby), triggers,
-│   │       ├── native/         #   direct phone access (objc/java/swift/kotlin), plugins
-│   │       ├── editor/         #   the screen editor
-│   │       └── MiniAppsManager.js # "My apps": create, edit, packages, permissions
-│   ├── apps/
-│   │   └── salary/             # The salary app
-│   │       ├── components/     # Calendar, list, statistics, settings, payslip, menu
-│   │       ├── hooks/          # Shifts, settings, shift clock, widget
-│   │       ├── utils/          # Pay and tax math, overtime, backup, export (+ tests)
-│   │       ├── screens/        # First-run welcome
-│   │       └── constants/      # Tax brackets and deduction rates
-│   └── shared/                 # Used by both: languages (i18n), theme,
-│                               #   glass and sheet components, notifications, native bridge
-├── docs/examples/              # Source of the example apps
-├── native-plugins/             # Compiled plugins (Swift/Kotlin)
-├── targets/widget/             # The salary widget (SwiftUI / WidgetKit)
-├── modules/                    # Native modules: widget, phone bridge, plugin loader
-├── plugins/                    # Config plugins (widget, app name)
-└── scripts/                    # Building languages, examples, native packages, Bayit's own sources, IPA packing
+│   ├── bayit/              # Bayit, the main app
+│   │   ├── Bayit.js        # Root: settings, theme, language, lock, opening apps
+│   │   ├── Launcher.js     # The home screen
+│   │   ├── OpenApps.js     # The apps that are open, and their cards
+│   │   ├── BayitSettings.js
+│   │   ├── IpaApps.js      # iPhone apps from .ipa files
+│   │   ├── engine/         # Runs the apps
+│   │   │   ├── MiniAppsManager.js  # "My apps"
+│   │   │   ├── editor/     #   the code editor, screen editor, terminal, QR codes
+│   │   │   ├── react/      #   the components apps are drawn with
+│   │   │   ├── scripts/    #   the sandbox and its languages
+│   │   │   ├── native/     #   direct phone access and plugins
+│   │   │   └── blocks/     #   what screens without code are made of
+│   │   ├── store/          # The store of apps
+│   │   ├── own/            # Changing Bayit's own code
+│   │   ├── hooks/          # Links, files and shares from outside
+│   │   └── services/       # Salary widget, alerts and reminders
+│   ├── apps/salary/        # The salary app
+│   └── shared/             # Languages, theme, notifications, native bridge
+├── modules/                # Native modules: widgets, phone bridge, .ipa, terminal,
+│                           #   phone to phone, Bayit's own code
+├── targets/                # iPhone extensions: widgets, Siri and Shortcuts, share menu
+├── plugins/                # Expo config plugins
+├── native-plugins/         # Compiled plugins for apps
+├── scripts/                # Make the languages, the editor, examples, icons, the .ipa
+├── docs/                   # The guide, examples and pictures
+└── locales/                # Bayit's name and permission texts
 ```
 
 </details>
