@@ -6,6 +6,12 @@ so a change reaches the phone in the first build made after it merged.
 
 ## January 1, 2027
 
+### The store: whole projects and e-mail
+- A .zip or an app file goes up to the store straight from the phone, without adding the app to בית first. Everything it needs goes along: screens, pictures, fonts, sounds, its own Swift and Objective-C modules, and its packages in exact versions. A page shows what goes up, what was left out and why, and lets you leave the project's `.env` at home
+- An app in the store can be up to 8 MB (was 3). On Android, one over 1.5 MB can't be added, and the page says so
+- An e-mail address for a store account, if you want one: a code by mail opens the account when the password is forgotten. Joining with an invitation code
+- Updates are looked for again when you move between the tabs of the store, and very long lines of code are cut on the code page, so it opens fast
+
 ### Whole projects, more languages and packages
 - A .zip of a whole project from a computer (Expo, React Native or Python) opens as one app: folders, screens by files, pictures, fonts, Tailwind classes and its package list. The first time it opens, one button installs every package it uses, in the project's own versions
 - Whole apps can be written in Python, Lua and Ruby, or be a web page (HTML, CSS and JavaScript files), with the same parts, saved data, timers, charts and phone abilities. "אפליקציה חדשה בשפה אחרת" starts one, and the examples have one of each. The code editor colours Ruby, HTML and CSS too
