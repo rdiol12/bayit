@@ -28,8 +28,11 @@ function withoutLocal(v, found) {
 const codeOf = (app) => listAppFiles(app).filter((f) => f.kind !== "manifest");
 const allCode = (app) => codeOf(app).map((f) => f.code).join("\n");
 
-/** { file, pictures }: what is sent, and how many pictures of this phone were left out. */
-export function packApp(app) {
+/** The names of a project's public .env values, which stay here unless its maker sends them too. */
+export const envOf = (app) => Object.keys(app.paths?.env || {});
+
+/** { file, pictures }: what is sent, and how many pictures of this phone were left out. env: also the .env values. */
+export function packApp(app, { env = false } = {}) {
   const found = { n: 0 };
   const file = buildMiniAppFile(app);
   const src = { ...file.miniApp };
@@ -39,10 +42,9 @@ export function packApp(app) {
   if (/\bwidget\s*\.\s*set\b/.test(code)) delete src.widget;
   if (/\bactions\s*\.\s*set\b/.test(code)) delete src.actions;
   src.modules = (src.modules || []).map((m) => ({ name: m.name, lang: m.lang || "js", code: m.code || "" }));
-  // A project's .env values stay here, even the public ones: a stranger brings their own.
-  if (src.paths?.env) src.paths = { ...src.paths, env: undefined };
-  const { modules, ...rest } = src;
-  const miniApp = { ...withoutLocal(rest, found), modules };
+  if (src.paths?.env && !env) src.paths = { ...src.paths, env: undefined };
+  const { modules, paths, ...rest } = src;
+  const miniApp = { ...withoutLocal(rest, found), ...(paths ? { paths } : {}), modules };
   return { file: { app: file.app, kind: file.kind, version: file.version, miniApp }, pictures: found.n };
 }
 
@@ -56,12 +58,14 @@ const SECRETS = [
   /https?:\/\/[^\s/"'`:@]+:[^\s/"'`@]+@/,
   /(password|passwd|secret|api[-_]?key|access[-_]?token|auth[-_]?token|סיסמה)["'`]?\s*[:=]\s*["'`][^"'`\s$]{6,}["'`]/i,
 ];
+// One file of the "pictures" part: letters by chance, and a lot of them.
+const PICTURE = /^\s*"[^"]{1,300}": "data:/;
 /** Lines that look like they hold a password or a key: [{ file, line }]. */
 export function secretsIn(app) {
   const out = [];
   for (const f of codeOf(app)) {
     f.code.split("\n").forEach((text, i) => {
-      if (out.length < 20 && SECRETS.some((re) => re.test(text))) out.push({ file: f.name, line: i + 1 });
+      if (out.length < 20 && !PICTURE.test(text) && SECRETS.some((re) => re.test(text))) out.push({ file: f.name, line: i + 1 });
     });
   }
   return out;
@@ -77,7 +81,7 @@ const REACH = [
   ["camera", /\b(takePhoto|take_photo|scanCode|scan_code|pickImage|pick_image)\b|\bexpo-(camera|image-picker)\b/],
   ["contacts", /\b(pickContact|pick_contact)\b|\bexpo-contacts\b/],
   ["calendar", /\b(addToCalendar|add_to_calendar)\b|\bexpo-calendar\b/],
-  ["microphone", /\bexpo-(audio|av)\b|\buseAudioRecorder\b/],
+  ["microphone", /\b(useAudioRecorder|AudioRecorder|(request|get)RecordingPermissionsAsync|getUserMedia)\b|\bAudio\s*\.\s*Recording\b/],
   ["clipboard", /\bclipboard\s*\.\s*get\b|\b(getStringAsync|get_string_async)\b/],
   ["files", /\bfiles\s*\.\s*pick\b|\bexpo-document-picker\b/],
   ["notifications", /\bnotifications\s*\.\s*(send|schedule)\b|\breminders\s*\.\s*add\b|\bnotify\s*\(|\bexpo-notifications\b/],

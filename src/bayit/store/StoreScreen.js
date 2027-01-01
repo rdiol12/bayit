@@ -69,7 +69,8 @@ function CodePage({ file }) {
   const c = T.isDark ? CODE_COLORS.dark : CODE_COLORS.light;
   const lines = useMemo(() => {
     const out = [[]];
-    const code = String(file.code || "");
+    // A picture inside the app is one line of a few hundred thousand letters: shown by its start.
+    const code = String(file.code || "").replace(/^([^\n]{2000})[^\n]+/gm, "$1…");
     // Very long files are shown without colors, so they open at once.
     const tokens = code.length > 200000 ? [{ text: code }] : tokenize(code, file.lang === "json" ? "js" : file.lang);
     for (const tk of tokens)
@@ -255,6 +256,8 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
 
   if (!info) return <View style={styles.body}>{error ? <Text style={styles.error}>{error}</Text> : <ActivityIndicator color={T.accent} />}</View>;
   const mine = session?.name === info.by;
+  // Bayit keeps its apps in one record, and on Android a record over 2 MB can't be read back.
+  const tooBig = Platform.OS === "android" && text?.length > 1.5 * 1048576;
   const newer = local && info.version > (local.store?.version || 0);
   const packages = read?.app ? Object.keys({ ...(read.app.packages || {}), ...(read.app.nativePackages || {}), ...(read.app.packageLock?.py || read.app.pyPackages || {}), ...(read.app.pyFull ? { "Python 3.14": 1 } : {}), ...(appLang(read.app) === "ruby" ? { Ruby: 1 } : {}) }) : [];
   return (
@@ -278,10 +281,11 @@ function AppPage({ id, address, session, local, favorite, onFavorite, onAdd, onU
           label={newer ? t("עדכון לגרסה {0}", info.version) : t("הוספה לבית")}
           icon={newer ? "arrow-up-circle" : "add-circle"}
           busy={busy === "add" || (!read && !error)}
-          onPress={read?.app ? () => work("add", () => (newer ? onUpdate({ id, version: info.version, local, text }) : onAdd(info, read.app))) : undefined}
+          onPress={read?.app && !tooBig ? () => work("add", () => (newer ? onUpdate({ id, version: info.version, local, text }) : onAdd(info, read.app))) : undefined}
           testID="store-add"
         />
       )}
+      {tooBig ? <Text style={styles.error}>{t("היא גדולה מדי לטלפון הזה ({0} MB).", (text.length / 1048576).toFixed(1))}</Text> : null}
       {error || read?.problem ? <Text style={styles.error}>{error || read.problem}</Text> : null}
       {read?.missing ? <Text style={styles.error}>{t("יש בה חלקים שהגרסה הזו של בית לא מכירה, והם לא יופיעו. כדאי לעדכן את בית.")}</Text> : null}
 
@@ -409,7 +413,7 @@ export default function StoreScreen({ visible, onClose, fullConfig, apps, linkAp
     return () => {
       live = false;
     };
-  }, [visible, address, fromStore]);
+  }, [visible, address, fromStore, tab]); // asked again when the user moves between the tabs
 
   const signIn = async (next) => {
     const s = next ? { address, name: next.name, token: next.token } : null;

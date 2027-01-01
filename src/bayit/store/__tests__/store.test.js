@@ -151,9 +151,9 @@ describe("games on two phones", () => {
 test("an app over the limit is stopped on the phone", async () => {
   const before = global.fetch;
   global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => "{}" }));
-  await expect(ask("store.example.com", "/v1/apps", { body: { file: "א".repeat(1600000) } })).rejects.toMatchObject({ code: "app_too_big" });
+  await expect(ask("store.example.com", "/v1/apps", { body: { file: "א".repeat(4200000) } })).rejects.toMatchObject({ code: "app_too_big" });
   expect(global.fetch).not.toHaveBeenCalled();
-  await ask("store.example.com", "/v1/apps", { body: { file: "a".repeat(1600000) } });
+  await ask("store.example.com", "/v1/apps", { body: { file: "a".repeat(4200000) } });
   expect(global.fetch).toHaveBeenCalledTimes(1);
   global.fetch = before;
 });

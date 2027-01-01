@@ -110,6 +110,17 @@ export async function neededBy(app, lang = appLang(app), { used = false } = {}) 
   return out;
 }
 
+/** Packages that the app uses and that have no exact version in its list: names. */
+export function notExact(app) {
+  const lock = app.packageLock || {};
+  const have = new Set(Object.keys(lock.npm || {}).map((k) => k.replace(/(.)@[\w.+-]+$/, "$1")));
+  const wanted = Object.keys(app.packages || {});
+  const imports = app.paths && wanted.length ? importsInUse(app) : null;
+  const npm = wanted.filter((n) => !have.has(n) && !app.nativePackages?.[n] && (!imports || imports[n]) && !nativeOf()[n]);
+  const py = Object.keys(app.pyPackages || {}).map(pyName).filter((n) => !lock.py?.[n]);
+  return [...npm, ...py, ...unlisted(app).map((o) => o.name || o.id)];
+}
+
 /** Downloads one file of a Python package and checks it. */
 async function getWheel(name, p, fetchFn) {
   if (await hasWheel(p.sha256)) return;

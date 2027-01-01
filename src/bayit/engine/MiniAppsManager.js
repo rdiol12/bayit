@@ -36,6 +36,7 @@ import {
 } from "./miniApps.js";
 import { FONTS, THEME_COLORS, cleanTheme, themeOverrideOf } from "./miniAppTheme.js";
 import { shareMiniAppFile, pickTextFiles, MINI_APPS_DIR } from "./miniAppFiles.js";
+import { importPicked, leftOut } from "./importPicked.js";
 import PackagesCard from "./PackagesCard.js";
 import { APP_PERMISSIONS } from "./phoneKit.js";
 import { STARTERS } from "./scripts/langs/starters.js";
@@ -324,47 +325,6 @@ export function HomeScreenSheet({ app, visible, onClose, onAdded, fixedIcon, aut
 }
 
 const ImageView = ({ uri }) => <Image source={{ uri }} style={{ width: "100%", height: "100%" }} />;
-
-/**
- * Picked or opened files (see readOutsideFile) into new apps. With
- * intoApp, loose code files are returned as modules for the open app.
- */
-export function importPicked(picked, { intoApp = false, now = Date.now() } = {}) {
-  const apps = [];
-  const modules = [];
-  const problems = [];
-  const loose = [];
-  for (const f of picked) {
-    if (f.zip) {
-      const r = appsFromFiles(f.files, { name: f.name.replace(/\.zip$/i, ""), isKnownType: isKnownBlockType, now: now + apps.length });
-      apps.push(...r.apps);
-      problems.push(...r.problems.map((p) => `${p.file}: ${t(p.message)}`));
-      if (!r.apps.length) modules.push(...r.modules);
-      if (!r.apps.length && !r.modules.length && !r.problems.length) problems.push(t("{0}: אין בו אפליקציה", f.name));
-    } else loose.push(f);
-  }
-  if (loose.length) {
-    if (intoApp) {
-      // Code goes into the open app; app files still become apps.
-      for (const f of loose) {
-        const lang = langFromFileName(f.name);
-        if (lang) modules.push({ name: cleanModuleName(f.name), lang, code: f.text });
-      }
-      const r = appsFromFiles(loose.filter((f) => !langFromFileName(f.name)), { isKnownType: isKnownBlockType, now: now + apps.length });
-      apps.push(...r.apps);
-      problems.push(...r.problems.map((p) => `${p.file}: ${t(p.message)}`));
-    } else {
-      const r = appsFromFiles(loose, { isKnownType: isKnownBlockType, now: now + apps.length });
-      apps.push(...r.apps);
-      modules.push(...r.modules);
-      problems.push(...r.problems.map((p) => `${p.file}: ${t(p.message)}`));
-    }
-  }
-  for (const a of apps) {
-    if (a.name === "אפליקציה חדשה") a.name = t(a.name);
-  }
-  return { apps, modules, problems };
-}
 
 // ---------- compiled plugins (Swift / Kotlin) ----------
 
@@ -1061,6 +1021,7 @@ export default function MiniAppsManager({
     if (added.length) onAddApps(added);
     const parts = [];
     if (added.length) parts.push(added.length === 1 ? t("נטענה האפליקציה {0}", added[0].name) : t("נטענו {0} אפליקציות", added.length));
+    if (added.length && leftOut(picked)) parts.push(leftOut(picked));
     if (modulesAdded) parts.push(t("נוספו {0} מודולי קוד (שמרו כדי לשמור אותם)", modulesAdded));
     if (!parts.length && !problems.length) problems.push(t("לא נמצאה אפליקציה בקבצים"));
     setMessage({ error: !!problems.length && !parts.length, text: [...parts, ...problems].join("\n") });

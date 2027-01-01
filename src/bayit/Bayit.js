@@ -92,7 +92,8 @@ import { ScriptHostProvider, useScriptHost } from "./engine/scripts/ScriptHost.j
 import { ScriptTriggers } from "./engine/scripts/triggers.js";
 import { runScriptWith } from "./engine/blocks/script.js";
 import { useMiniAppEngine } from "./engine/MiniAppScreen.js";
-import MiniAppsManager, { importPicked, HomeScreenSheet } from "./engine/MiniAppsManager.js";
+import MiniAppsManager, { HomeScreenSheet } from "./engine/MiniAppsManager.js";
+import { importPicked } from "./engine/importPicked.js";
 import {
   getMiniApps,
   findMiniApp,

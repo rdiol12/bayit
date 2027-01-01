@@ -208,8 +208,14 @@ const MEDIA = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "i
 // A project's public settings (EXPO_PUBLIC_...); the rest of the file, which may hold secrets, is not read.
 const ENV_FILE = /(^|\/)\.env(\.(local|production|development))?$/;
 const publicOnly = (text) => text.split(/\r?\n/).filter((l) => /^\s*(export\s+)?(EXPO|NEXT)_PUBLIC_\w+\s*=/.test(l)).join("\n");
-const MAX_MEDIA = 400 * 1024;
+export const MAX_MEDIA = 2 * 1024 * 1024;
+const MAX_ALL = 24 * 1024 * 1024; // what one .zip may open to
+const MAX_ZIP = 80 * 1024 * 1024;
+// What an app may hold and Bayit doesn't take: named, so nobody finds out on another phone.
+const OTHER_FILE = /\.(mp4|mov|m4v|webm|aac|flac|caf|aiff?|heic|avif|bmp|tiff?|pdf|sqlite|db|bin|wasm|glb|gltf|obj|riv|lottie|woff|eot|csv|xml)$/i;
 const extOf = (name) => String(name).split(".").pop().toLowerCase();
+/** "image/png" for a picture, a sound or a font that an app can hold, or undefined. */
+export const mediaTypeOf = (name) => (Object.hasOwn(MEDIA, extOf(name)) ? MEDIA[extOf(name)] : undefined);
 
 export const base64ToBytes = (b64) => {
   const bin = globalThis.atob(b64);
@@ -218,10 +224,30 @@ export const base64ToBytes = (b64) => {
   return bytes;
 };
 
-/** The text files inside a .zip: [{ name: path, text }], and small pictures and sounds as { name, dataUri } (folders, Mac extras and big files skipped). */
-export function textFilesInZip(bytes) {
+// Folders of a project that are its tools and what they made, not its app.
+const ASIDE = /(^|\/)(__MACOSX|\.|(node_modules|Pods|build|dist|coverage|android)\/)/;
+
+/**
+ * The text files inside a .zip: [{ name: path, text }], and pictures, sounds and fonts as { name, dataUri } (folders and Mac extras skipped).
+ * left gets the names of files of the app that were too big or of a kind that isn't taken.
+ */
+export function textFilesInZip(bytes, left = []) {
+  let all = 0;
   const entries = unzipSync(bytes, {
-    filter: (f) => ENV_FILE.test(f.name) || (TEXT_FILE.test(f.name) || IOS_FILE.test(f.name) || (MEDIA[extOf(f.name)] && f.originalSize <= MAX_MEDIA)) && !/(^|\/)(__MACOSX|\.|node_modules\/)/.test(f.name) && f.originalSize <= MAX_FILE,
+    filter: (f) => {
+      const name = f.name;
+      if (name.endsWith("/") || /(^|\/)(__MACOSX|node_modules\/)/.test(name)) return false;
+      const text = ENV_FILE.test(name) || ((TEXT_FILE.test(name) || IOS_FILE.test(name)) && !/(^|\/)\./.test(name));
+      const media = !text && mediaTypeOf(name) && !/(^|\/)\./.test(name);
+      if ((text && f.originalSize <= MAX_FILE) || (media && f.originalSize <= MAX_MEDIA)) {
+        // The sizes are the file's own word for it; nothing opens to more than it said.
+        all += f.originalSize;
+        if (all > MAX_ALL) throw new Error(t("הקובץ גדול מדי: בתוכו יותר מ-{0} MB", String(MAX_ALL / 1048576)));
+        return true;
+      }
+      if ((text || media || OTHER_FILE.test(name)) && !ASIDE.test(name) && !ENV_FILE.test(name)) left.push(name);
+      return false;
+    },
   });
   return Object.keys(entries)
     .sort()
@@ -236,13 +262,17 @@ export async function readOutsideFile(uri, name = "", webFile = null) {
   const fileName = name || decodeURIComponent(String(uri).split("?")[0].split("/").pop() || "");
   if (/\.zip$/i.test(fileName)) {
     let bytes;
+    const size = webFile?.size ?? (native ? (await FileSystem.getInfoAsync(uri)).size : 0);
+    if (size > MAX_ZIP) throw new Error(t("הקובץ גדול מדי. כדאי להוציא ממנו תיקיות כמו node_modules ו-build."));
     if (Platform.OS === "web") {
       const buf = webFile?.arrayBuffer ? await webFile.arrayBuffer() : await (await fetch(uri)).arrayBuffer();
       bytes = new Uint8Array(buf);
     } else {
       bytes = base64ToBytes(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
     }
-    return { name: fileName, zip: true, files: textFilesInZip(bytes) };
+    const left = [];
+    const files = textFilesInZip(bytes, left);
+    return { name: fileName, zip: true, files, ...(left.length ? { left } : {}) };
   }
   let text;
   if (Platform.OS === "web") text = webFile?.text ? await webFile.text() : await (await fetch(uri)).text();

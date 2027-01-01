@@ -9,8 +9,8 @@ import { Platform } from "react-native";
 import { t } from "../../shared/i18n";
 
 const KEY = "bayit.store.session";
-const MAX_ANSWER = 8 * 1024 * 1024;
-const MAX_SENT = 3 * 1024 * 1024; // the store takes no more
+const MAX_ANSWER = 20 * 1024 * 1024;
+export const MAX_SENT = 8 * 1024 * 1024; // the store takes no more
 
 /** Is this text over the limit once it is sent (UTF-8)? */
 const tooMuch = (s) => {
@@ -57,6 +57,20 @@ export class StoreError extends Error {
   }
 }
 
+/** Why a letter didn't go out, mostly for whoever connects the mailbox. */
+const mailWords = {
+  service: () => t("המייל לא נשלח. אפשר לנסות שוב עוד מעט."),
+  settings: () => t("חסר פרט, או שמשהו לא כתוב נכון."),
+  host: () => t("אין שרת מייל בשם הזה."),
+  connection: () => t("שרת המייל לא עונה. בודקים את השם שלו ואת הפורט."),
+  certificate: () => t("שרת המייל לא הוכיח שהוא מי שהוא אומר, ולכן לא התחברנו אליו."),
+  no_encryption: () => t("שרת המייל לא מציע חיבור מוצפן, ולכן לא התחברנו אליו."),
+  sign_in: () => t("שרת המייל לא קיבל את שם המשתמש או הסיסמה של התיבה."),
+  sender: () => t("התיבה לא מורשית לשלוח מהכתובת הזו."),
+  recipient: () => t("שרת המייל לא מקבל את הכתובת הזו."),
+  limit: () => t("החנות שלחה היום את כל המיילים שמותר לה. אפשר לנסות מחר."),
+};
+
 /** What the store's answers mean, in words. */
 const words = {
   offline: () => t("אין תשובה מהחנות. בודקים שיש אינטרנט ומנסים שוב."),
@@ -83,7 +97,7 @@ const words = {
   own_app: () => t("אי אפשר לסמן לייק לאפליקציה שלך."),
   not_yours: () => t("רק מי שהעלה את האפליקציה יכול לשנות אותה."),
   removed: () => t("האפליקציה הוסרה מהחנות על ידי מנהל החנות."),
-  app_too_big: () => t("האפליקציה גדולה מדי לחנות (עד 3 MB)."),
+  app_too_big: (mb) => t("האפליקציה גדולה מדי לחנות (עד {0} MB, עם התמונות והצלילים).", /^\d+$/.test(mb) ? mb : String(MAX_SENT / 1048576)),
   bad_app: () => t("החנות לא מקבלת את הקובץ של האפליקציה הזו."),
   unknown_part: () => t("יש באפליקציה חלק שהחנות עוד לא מכירה."),
   store_full: () => t("אין כרגע מקום בחנות."),
@@ -99,8 +113,18 @@ const words = {
   left: () => t("יצאת מהמשחק."),
   ended: () => t("המשחק נגמר."),
   busy: () => t("החנות עמוסה. אפשר לנסות שוב עוד רגע."),
+  bad_email: () => t("המייל לא נראה תקין."),
+  too_many_mails: () => t("נשלחו יותר מדי מיילים. אפשר לנסות שוב מאוחר יותר."),
+  email_full: () => t("המייל הזה כבר מחובר לכמה חשבונות."),
+  mail_off: () => t("החנות לא שולחת מיילים כרגע."),
+  mail_failed: (why) => (mailWords[why] || mailWords.service)(),
+  wrong_invite: () => t("ההזמנה לא נכונה, נגמרה או שכבר השתמשו בה."),
+  upload_not_you: () => t("מנהל החנות כיבה העלאות לחשבון הזה."),
+  rooms_not_you: () => t("מנהל החנות כיבה משחקים לחשבון הזה."),
+  owner_stays: () => t("החשבון הזה מנהל את החנות, ולכן אי אפשר למחוק אותו."),
+  not_allowed: () => t("רק מנהל החנות יכול לעשות את זה."),
 };
-const errorOf = (code, detail) => new StoreError(code, `${(words[code] || (() => t("משהו השתבש בחנות. אפשר לנסות שוב.")))()}${detail && (code === "unknown_part" || code === "bad_app") ? ` (${String(detail).slice(0, 60)})` : ""}`);
+const errorOf = (code, detail) => new StoreError(code, `${(words[code] || (() => t("משהו השתבש בחנות. אפשר לנסות שוב.")))(String(detail || ""))}${detail && (code === "unknown_part" || code === "bad_app") ? ` (${String(detail).slice(0, 60)})` : ""}`);
 
 /**
  * One request. path starts with "/v1/". With a body it is a POST. Resolves
